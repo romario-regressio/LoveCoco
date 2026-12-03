@@ -1,8 +1,25 @@
 import random
 import uuid
 
+from faker import Faker
+
+
+fake = Faker()
+
 
 class DataGenerator:
+
+    @staticmethod
+    def generate_random_email():
+        return f"cinescope-test-{uuid.uuid4().hex}@example.com"
+
+    @staticmethod
+    def generate_random_name():
+        return fake.name()
+
+    @staticmethod
+    def generate_random_password():
+        return f"Aa1!{uuid.uuid4().hex[:8]}"
 
     @staticmethod
     def generate_random_movie_name():
