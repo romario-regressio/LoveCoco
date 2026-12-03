@@ -2,6 +2,7 @@ import json
 import logging
 import os
 
+
 class CustomRequester:
     base_headers = {
         "Content-Type": "application/json",
@@ -29,12 +30,11 @@ class CustomRequester:
 
         return response
 
-    def _update_session_headers(self, headers: dict):
+    def _update_session_headers(self, headers):
         self.session.headers.update(headers)
 
-    def _reset_headers(self) -> None:
-        self.session.headers.clear()
-        self.session.headers.update(self.headers)
+    def update_session_headers(self, headers):
+        self._update_session_headers(headers)
 
     def log_request_and_response(self, response):
         try:
@@ -86,3 +86,6 @@ class CustomRequester:
         except Exception as e:
             self.logger.error(f"\nLogging failed: {type(e)} - {e}")
 
+    def _reset_headers(self):
+        self.session.headers.clear()
+        self.session.headers.update(self.headers)
