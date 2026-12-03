@@ -10,7 +10,7 @@ class AuthApi(CustomRequester):
     def __init__(self, session):
         super().__init__(session=session, base_url=AUTH_BASE_URL)
 
-    def login_user(self, login_data, expected_status=201, **kwargs):
+    def login_user(self, login_data, expected_status=200, **kwargs):
         return self.send_request(
             method="POST",
             endpoint=LOGIN,
