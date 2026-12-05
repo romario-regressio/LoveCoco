@@ -1,49 +1,58 @@
+from collections.abc import Mapping
+from typing import Any
+
+from requests import Response, Session
+
+from config.endpoints import MOVIE_BY_ID, MOVIES
 from custom_requester.custom_requester import CustomRequester
 
-MOVIES = "/movies"
 
 class MoviesApi(CustomRequester):
-    def __init__(self, session, base_url):
+    def __init__(self, session: Session, base_url: str) -> None:
         super().__init__(session=session, base_url=base_url)
 
-    def get_movies(self, expected_status=200, **kwargs):
+    def get_movies(self, **kwargs: Any) -> Response:
         return self.send_request(
-            method="GET",
-            endpoint=MOVIES,
-            expected_status=expected_status,
-            **kwargs
+            "GET",
+            MOVIES,
+            **kwargs,
         )
 
-    def create_movie(self, data, expected_status=201, **kwargs):
+    def create_movie(
+        self,
+        data: Mapping[str, object],
+        **kwargs: Any,
+    ) -> Response:
         return self.send_request(
-            method="POST",
-            endpoint=MOVIES,
-            expected_status=expected_status,
+            "POST",
+            MOVIES,
             data=data,
-            **kwargs
+            **kwargs,
         )
 
-    def get_movie(self, movie_id, expected_status=200, **kwargs):
+    def get_movie(self, movie_id: int, **kwargs: Any) -> Response:
         return self.send_request(
-            method="GET",
-            endpoint=f'{MOVIES}/{movie_id}',
-            expected_status=expected_status,
-            **kwargs
+            "GET",
+            MOVIE_BY_ID.format(movie_id=movie_id),
+            **kwargs,
         )
 
-    def delete_movie(self, movie_id, expected_status=200, **kwargs):
+    def delete_movie(self, movie_id: int, **kwargs: Any) -> Response:
         return self.send_request(
-            method="DELETE",
-            endpoint=f'{MOVIES}/{movie_id}',
-            expected_status=expected_status,
-            **kwargs
+            "DELETE",
+            MOVIE_BY_ID.format(movie_id=movie_id),
+            **kwargs,
         )
 
-    def update_movie(self, movie_id, data, expected_status=200, **kwargs):
+    def update_movie(
+        self,
+        movie_id: int,
+        data: Mapping[str, object],
+        **kwargs: Any,
+    ) -> Response:
         return self.send_request(
-            method="PATCH",
-            endpoint=f'{MOVIES}/{movie_id}',
-            expected_status=expected_status,
+            "PATCH",
+            MOVIE_BY_ID.format(movie_id=movie_id),
             data=data,
-            **kwargs
+            **kwargs,
         )

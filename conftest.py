@@ -1,55 +1,68 @@
+from collections.abc import Iterator
+from typing import Any
+from uuid import uuid4
+
 import pytest
-import requests
-from utils.data_generator import DataGenerator
+from requests import Session
+
 from clients.api_manager import ApiManager
 from config.credentials import ADMIN_EMAIL, ADMIN_PASSWORD
 from data.auth.register_data import get_register_payload
+from utils.data_generator import DataGenerator
 
 
-@pytest.fixture(scope="session")
-def session():
-    http_session = requests.Session()
-    yield http_session
-    http_session.close()
-
-
-@pytest.fixture(scope="session")
-def api_manager(session):
-    return ApiManager(session)
-
-
-@pytest.fixture(scope="session")
-def authenticated_admin(api_manager):
-    api_manager.auth_api.authenticate((ADMIN_EMAIL, ADMIN_PASSWORD))
-
-
-@pytest.fixture(scope="function")
-def user_api_manager():
-    with requests.Session() as session:
+@pytest.fixture
+def api_manager() -> Iterator[ApiManager]:
+    with Session() as session:
         yield ApiManager(session)
 
 
-@pytest.fixture(scope="function")
-def test_user():
+@pytest.fixture(scope="session")
+def admin_api() -> Iterator[ApiManager]:
+    with Session() as session:
+        api = ApiManager(session)
+        api.auth_api.authenticate((ADMIN_EMAIL, ADMIN_PASSWORD))
+        yield api
+
+
+@pytest.fixture
+def fake_user() -> dict[str, str]:
     return get_register_payload()
 
 
-@pytest.fixture(scope="function")
-def registered_user(api_manager, authenticated_admin, user_api_manager, test_user):
-    response = user_api_manager.auth_api.register_user(test_user)
-    user_id = response.json()["id"]
-    yield response
-    api_manager.user_api.delete_user(user_id)
+@pytest.fixture
+def user_ids(admin_api: ApiManager) -> Iterator[list[str]]:
+    ids: list[str] = []
+    yield ids
+    for response in admin_api.user_api.delete_users(*ids):
+        assert response.status_code == 200
 
 
-@pytest.fixture(scope="function")
-def authenticated_user(user_api_manager, registered_user, test_user):
-    user_api_manager.auth_api.authenticate((test_user["email"], test_user["password"]))
-    return registered_user.json()
+@pytest.fixture
+def registered_user(
+    api_manager: ApiManager, fake_user: dict[str, str], user_ids: list[str]
+) -> dict[str, Any]:
+    response = api_manager.auth_api.register_user(fake_user)
+    assert response.status_code == 201
+    user = response.json()
+    user_ids.append(user["id"])
+    return user
 
 
-@pytest.fixture(scope="function")
-def test_movie():
+@pytest.fixture
+def authenticated_user(
+    api_manager: ApiManager,
+    registered_user: dict[str, Any],
+    fake_user: dict[str, str],
+) -> dict[str, Any]:
+    api_manager.auth_api.authenticate(
+        (fake_user["email"], fake_user["password"])
+    )
+    return registered_user
+
+
+@pytest.fixture
+def fake_movie() -> dict[str, Any]:
     return {
         "name": DataGenerator.generate_random_movie_name(),
         "imageUrl": "https://example.com/image.png",
@@ -57,13 +70,50 @@ def test_movie():
         "description": DataGenerator.generate_random_description(),
         "location": DataGenerator.generate_random_location(),
         "published": DataGenerator.generate_random_published(),
-        "genreId": DataGenerator.generate_random_genre_id()
+        "genreId": DataGenerator.generate_random_genre_id(),
     }
 
 
-@pytest.fixture(scope="function")
-def created_movie(api_manager, test_movie, authenticated_admin):
-    response = api_manager.movies_api.create_movie(test_movie)
+@pytest.fixture
+def movie_ids(admin_api: ApiManager) -> Iterator[list[int]]:
+    ids: list[int] = []
+    yield ids
+    for movie_id in ids:
+        response = admin_api.movies_api.delete_movie(movie_id)
+        assert response.status_code == 200
+
+
+@pytest.fixture
+def created_movie(
+    admin_api: ApiManager, fake_movie: dict[str, Any], movie_ids: list[int]
+) -> dict[str, Any]:
+    response = admin_api.movies_api.create_movie(fake_movie)
+    assert response.status_code == 201
     movie = response.json()
-    yield movie
-    api_manager.movies_api.delete_movie(movie["id"])
+    movie_ids.append(movie["id"])
+    return movie
+
+
+@pytest.fixture
+def genre_ids(admin_api: ApiManager) -> Iterator[list[int]]:
+    ids: list[int] = []
+    yield ids
+    for genre_id in ids:
+        response = admin_api.genres_api.delete_genre(genre_id)
+        assert response.status_code == 200
+
+
+@pytest.fixture
+def fake_genre() -> dict[str, str]:
+    return {"name": f"Test genre {uuid4().hex[:12]}"}
+
+
+@pytest.fixture
+def created_genre(
+    admin_api: ApiManager, fake_genre: dict[str, str], genre_ids: list[int]
+) -> dict[str, Any]:
+    response = admin_api.genres_api.create_genre(fake_genre)
+    assert response.status_code == 201
+    genre = response.json()
+    genre_ids.append(genre["id"])
+    return genre

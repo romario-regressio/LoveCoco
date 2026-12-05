@@ -1,10 +1,11 @@
 from utils.data_generator import DataGenerator
 
-def get_register_payload():
+
+def get_register_payload() -> dict[str, str]:
     password = DataGenerator.generate_random_password()
     return {
         "email": DataGenerator.generate_random_email(),
         "fullName": DataGenerator.generate_random_name(),
         "password": password,
-        "passwordRepeat": password
+        "passwordRepeat": password,
     }
