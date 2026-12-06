@@ -1,6 +1,12 @@
 import json
 import logging
 import os
+from collections.abc import Mapping
+
+import requests
+
+QueryParams = Mapping[str, str | int | float | list[str]]
+
 
 class CustomRequester:
     base_headers = {
@@ -8,35 +14,43 @@ class CustomRequester:
         "Accept": "application/json"
     }
 
-    def __init__(self, session, base_url):
+    def __init__(self, session: requests.Session, base_url: str) -> None:
         self.session = session
         self.base_url = base_url
         self.headers = self.base_headers.copy()
         self.session.headers.update(self.base_headers)
         self.logger = logging.getLogger(__name__)
 
-    def send_request(self, method, endpoint, data=None, params=None, expected_status=200, need_logging=True, **kwargs):
+    def send_request(
+        self,
+        method: str,
+        endpoint: str,
+        data: Mapping[str, object] | None = None,
+        params: QueryParams | None = None,
+        expected_status: int | None = None,
+        need_logging: bool = True,
+        *,
+        headers: Mapping[str, str] | None = None,
+    ) -> requests.Response:
         url = f"{self.base_url}{endpoint}"
-        response = self.session.request(method, url, json=data, params=params, **kwargs)
+        response = self.session.request(
+            method, url, json=data, params=params, headers=headers
+        )
 
         if need_logging:
             self.log_request_and_response(response)
 
-        if response.status_code != expected_status:
-            raise ValueError(
-                f"Unexpected status code: {response.status_code}. Expected: {expected_status}"
+        if expected_status is not None:
+            assert response.status_code == expected_status, (
+                f"Expected status {expected_status}, got {response.status_code}"
             )
 
         return response
 
-    def _update_session_headers(self, headers: dict):
+    def update_session_headers(self, headers: Mapping[str, str]) -> None:
         self.session.headers.update(headers)
 
-    def _reset_headers(self) -> None:
-        self.session.headers.clear()
-        self.session.headers.update(self.headers)
-
-    def log_request_and_response(self, response):
+    def log_request_and_response(self, response: requests.Response) -> None:
         try:
             request = response.request
             GREEN = '\033[32m'
@@ -85,4 +99,3 @@ class CustomRequester:
             self.logger.info(f"{'=' * 80}\n")
         except Exception as e:
             self.logger.error(f"\nLogging failed: {type(e)} - {e}")
-
