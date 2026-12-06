@@ -1,5 +1,4 @@
 from collections.abc import Iterator
-from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -7,6 +6,7 @@ from requests import Session
 
 from clients.api_manager import ApiManager
 from config.credentials import ADMIN_EMAIL, ADMIN_PASSWORD
+from data.api_types import Genre, Movie, MovieData, RegisteredUser
 from data.auth.register_data import get_register_payload
 from utils.data_generator import DataGenerator
 
@@ -41,7 +41,7 @@ def user_ids(admin_api: ApiManager) -> Iterator[list[str]]:
 @pytest.fixture
 def registered_user(
     api_manager: ApiManager, fake_user: dict[str, str], user_ids: list[str]
-) -> dict[str, Any]:
+) -> RegisteredUser:
     response = api_manager.auth_api.register_user(fake_user)
     assert response.status_code == 201
     user = response.json()
@@ -52,9 +52,9 @@ def registered_user(
 @pytest.fixture
 def authenticated_user(
     api_manager: ApiManager,
-    registered_user: dict[str, Any],
+    registered_user: RegisteredUser,
     fake_user: dict[str, str],
-) -> dict[str, Any]:
+) -> RegisteredUser:
     api_manager.auth_api.authenticate(
         (fake_user["email"], fake_user["password"])
     )
@@ -62,7 +62,7 @@ def authenticated_user(
 
 
 @pytest.fixture
-def fake_movie() -> dict[str, Any]:
+def fake_movie() -> MovieData:
     return {
         "name": DataGenerator.generate_random_movie_name(),
         "imageUrl": "https://example.com/image.png",
@@ -85,8 +85,8 @@ def movie_ids(admin_api: ApiManager) -> Iterator[list[int]]:
 
 @pytest.fixture
 def created_movie(
-    admin_api: ApiManager, fake_movie: dict[str, Any], movie_ids: list[int]
-) -> dict[str, Any]:
+    admin_api: ApiManager, fake_movie: MovieData, movie_ids: list[int]
+) -> Movie:
     response = admin_api.movies_api.create_movie(fake_movie)
     assert response.status_code == 201
     movie = response.json()
@@ -111,7 +111,7 @@ def fake_genre() -> dict[str, str]:
 @pytest.fixture
 def created_genre(
     admin_api: ApiManager, fake_genre: dict[str, str], genre_ids: list[int]
-) -> dict[str, Any]:
+) -> Genre:
     response = admin_api.genres_api.create_genre(fake_genre)
     assert response.status_code == 201
     genre = response.json()

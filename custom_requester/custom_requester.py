@@ -2,9 +2,10 @@ import json
 import logging
 import os
 from collections.abc import Mapping
-from typing import Any
 
 import requests
+
+QueryParams = Mapping[str, str | int | float | list[str]]
 
 
 class CustomRequester:
@@ -25,13 +26,16 @@ class CustomRequester:
         method: str,
         endpoint: str,
         data: Mapping[str, object] | None = None,
-        params: Mapping[str, object] | None = None,
+        params: QueryParams | None = None,
         expected_status: int | None = None,
         need_logging: bool = True,
-        **kwargs: Any,
+        *,
+        headers: Mapping[str, str] | None = None,
     ) -> requests.Response:
         url = f"{self.base_url}{endpoint}"
-        response = self.session.request(method, url, json=data, params=params, **kwargs)
+        response = self.session.request(
+            method, url, json=data, params=params, headers=headers
+        )
 
         if need_logging:
             self.log_request_and_response(response)

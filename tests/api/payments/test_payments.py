@@ -1,14 +1,13 @@
-from typing import Any
-
 from clients.api_manager import ApiManager
+from data.api_types import Movie, PaymentData, RegisteredUser
 
 
 def test_create_payment_without_card(
     api_manager: ApiManager,
-    authenticated_user: dict[str, Any],
-    created_movie: dict[str, Any],
+    authenticated_user: RegisteredUser,
+    created_movie: Movie,
 ) -> None:
-    data = {"movieId": created_movie["id"], "amount": 1}
+    data: PaymentData = {"movieId": created_movie["id"], "amount": 1}
 
     response = api_manager.payment_api.create_payment(data)
 
@@ -17,7 +16,7 @@ def test_create_payment_without_card(
 
 
 def test_get_my_payments(
-    api_manager: ApiManager, authenticated_user: dict[str, Any]
+    api_manager: ApiManager, authenticated_user: RegisteredUser
 ) -> None:
     response = api_manager.payment_api.get_my_payments()
 
@@ -28,7 +27,7 @@ def test_get_my_payments(
 
 
 def test_get_user_payments(
-    admin_api: ApiManager, registered_user: dict[str, Any]
+    admin_api: ApiManager, registered_user: RegisteredUser
 ) -> None:
     response = admin_api.payment_api.get_user_payments(registered_user["id"])
 

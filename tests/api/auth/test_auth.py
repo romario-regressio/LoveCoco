@@ -1,6 +1,5 @@
-from typing import Any
-
 from clients.api_manager import ApiManager
+from data.api_types import RegisteredUser
 
 
 class TestAuth:
@@ -24,7 +23,7 @@ class TestAuth:
     def test_register_and_login_user(
         self,
         api_manager: ApiManager,
-        registered_user: dict[str, Any],
+        registered_user: RegisteredUser,
         fake_user: dict[str, str],
     ) -> None:
         login_data = {
@@ -41,7 +40,7 @@ class TestAuth:
         assert result["user"]["id"] == registered_user["id"]
 
     def test_logout(
-        self, api_manager: ApiManager, authenticated_user: dict[str, Any]
+        self, api_manager: ApiManager, authenticated_user: RegisteredUser
     ) -> None:
         response = api_manager.auth_api.logout()
 
@@ -52,7 +51,7 @@ class TestAuth:
         assert response.status_code == 401
 
     def test_refresh_tokens(
-        self, api_manager: ApiManager, authenticated_user: dict[str, Any]
+        self, api_manager: ApiManager, authenticated_user: RegisteredUser
     ) -> None:
         response = api_manager.auth_api.refresh_tokens()
 

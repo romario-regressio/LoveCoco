@@ -1,10 +1,9 @@
-from typing import Any
-
 from clients.api_manager import ApiManager
+from data.api_types import NewUser, RegisteredUser, UserUpdate
 
 
 def test_user_me(
-    api_manager: ApiManager, authenticated_user: dict[str, Any]
+    api_manager: ApiManager, authenticated_user: RegisteredUser
 ) -> None:
     response = api_manager.user_api.get_current_user()
 
@@ -16,7 +15,7 @@ def test_user_me(
 
 
 def test_get_user_info(
-    admin_api: ApiManager, registered_user: dict[str, Any]
+    admin_api: ApiManager, registered_user: RegisteredUser
 ) -> None:
     response = admin_api.user_api.get_user_info(registered_user["id"])
 
@@ -41,7 +40,7 @@ def test_get_users(admin_api: ApiManager) -> None:
 def test_create_user(
     admin_api: ApiManager, fake_user: dict[str, str], user_ids: list[str]
 ) -> None:
-    data = {
+    data: NewUser = {
         "email": fake_user["email"],
         "fullName": fake_user["fullName"],
         "password": fake_user["password"],
@@ -61,11 +60,13 @@ def test_create_user(
 
 
 def test_update_user(
-    admin_api: ApiManager, registered_user: dict[str, Any]
+    admin_api: ApiManager, registered_user: RegisteredUser
 ) -> None:
     user_id = registered_user["id"]
     verified = not registered_user["verified"]
-    data = {"roles": ["USER"], "verified": verified, "banned": False}
+    data: UserUpdate = {
+        "roles": ["USER"], "verified": verified, "banned": False
+    }
     response = admin_api.user_api.update_user(user_id, data)
 
     assert response.status_code == 200
@@ -81,7 +82,7 @@ def test_update_user(
 
 
 def test_delete_user(
-    admin_api: ApiManager, registered_user: dict[str, Any], user_ids: list[str]
+    admin_api: ApiManager, registered_user: RegisteredUser, user_ids: list[str]
 ) -> None:
     user_id = registered_user["id"]
     deleted = admin_api.user_api.delete_user(user_id)

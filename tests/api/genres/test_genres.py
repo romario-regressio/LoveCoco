@@ -1,10 +1,9 @@
-from typing import Any
-
 from clients.api_manager import ApiManager
+from data.api_types import Genre
 
 
 def test_get_genres(
-    api_manager: ApiManager, created_genre: dict[str, Any]
+    api_manager: ApiManager, created_genre: Genre
 ) -> None:
     response = api_manager.genres_api.get_genres()
 
@@ -15,7 +14,7 @@ def test_get_genres(
 
 
 def test_get_genre(
-    api_manager: ApiManager, created_genre: dict[str, Any]
+    api_manager: ApiManager, created_genre: Genre
 ) -> None:
     response = api_manager.genres_api.get_genre(created_genre["id"])
 
@@ -42,7 +41,7 @@ def test_create_genre(
 def test_delete_genre(
     admin_api: ApiManager,
     api_manager: ApiManager,
-    created_genre: dict[str, Any],
+    created_genre: Genre,
     genre_ids: list[int],
 ) -> None:
     genre_id = created_genre["id"]

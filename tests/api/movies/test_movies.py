@@ -1,6 +1,5 @@
-from typing import Any
-
 from clients.api_manager import ApiManager
+from data.api_types import Movie, MovieData
 from utils.data_generator import DataGenerator
 
 
@@ -18,7 +17,7 @@ def test_get_movies(api_manager: ApiManager) -> None:
 
 
 def test_get_movie(
-    api_manager: ApiManager, created_movie: dict[str, Any]
+    api_manager: ApiManager, created_movie: Movie
 ) -> None:
     response = api_manager.movies_api.get_movie(created_movie["id"])
 
@@ -30,7 +29,7 @@ def test_get_movie(
 
 
 def test_create_movie(
-    admin_api: ApiManager, fake_movie: dict[str, Any], movie_ids: list[int]
+    admin_api: ApiManager, fake_movie: MovieData, movie_ids: list[int]
 ) -> None:
     response = admin_api.movies_api.create_movie(fake_movie)
 
@@ -44,7 +43,7 @@ def test_create_movie(
 def test_update_movie(
     admin_api: ApiManager,
     api_manager: ApiManager,
-    created_movie: dict[str, Any],
+    created_movie: Movie,
 ) -> None:
     movie_id = created_movie["id"]
     new_name = DataGenerator.generate_random_movie_name()
@@ -61,7 +60,7 @@ def test_update_movie(
 def test_delete_movie(
     admin_api: ApiManager,
     api_manager: ApiManager,
-    created_movie: dict[str, Any],
+    created_movie: Movie,
     movie_ids: list[int],
 ) -> None:
     movie_id = created_movie["id"]
@@ -80,10 +79,10 @@ def test_delete_movie(
 def test_get_movies_by_price(
     api_manager: ApiManager,
     admin_api: ApiManager,
-    fake_movie: dict[str, Any],
+    fake_movie: MovieData,
     movie_ids: list[int],
 ) -> None:
-    data = {**fake_movie, "price": 250, "published": True}
+    data: MovieData = {**fake_movie, "price": 250, "published": True}
     created = admin_api.movies_api.create_movie(data)
     assert created.status_code == 201
     movie = created.json()
@@ -99,7 +98,7 @@ def test_get_movies_by_price(
 
 
 def test_create_movie_without_name(
-    admin_api: ApiManager, fake_movie: dict[str, Any]
+    admin_api: ApiManager, fake_movie: MovieData
 ) -> None:
     data = fake_movie.copy()
     data.pop("name")
@@ -112,8 +111,8 @@ def test_create_movie_without_name(
 
 def test_create_duplicate_movie(
     admin_api: ApiManager,
-    created_movie: dict[str, Any],
-    fake_movie: dict[str, Any],
+    created_movie: Movie,
+    fake_movie: MovieData,
 ) -> None:
     response = admin_api.movies_api.create_movie(fake_movie)
 
@@ -130,7 +129,7 @@ def test_get_missing_movie(api_manager: ApiManager) -> None:
 
 
 def test_update_missing_movie(
-    admin_api: ApiManager, fake_movie: dict[str, Any]
+    admin_api: ApiManager, fake_movie: MovieData
 ) -> None:
     response = admin_api.movies_api.update_movie(999999999, fake_movie)
 
