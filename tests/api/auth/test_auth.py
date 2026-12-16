@@ -1,75 +1,127 @@
+from datetime import UTC, datetime
+
+import allure
+import pytest
+from pytest_check import check
+from pytest_mock import MockerFixture
+from requests import Response
+
 from clients.api_manager import ApiManager
-from data.api_types import RegisteredUser
+from constants.roles import Roles
+from db_requester.db_helpers import DBHelper
+from models.base_models import LoginRequest, LoginResponse, RegisterUserResponse, TestUser as UserData, TokenResponse
+from models.common_models import ErrorResponse, MessageResponse
+
+
+pytestmark = pytest.mark.api
 
 
 class TestAuth:
+    @pytest.mark.smoke
+    @pytest.mark.db
+    @allure.title("Регистрация пользователя и проверка записи в БД")
     def test_register_user(
         self,
         api_manager: ApiManager,
-        fake_user: dict[str, str],
+        test_user: UserData,
         user_ids: list[str],
+        db_helper: DBHelper,
     ) -> None:
-        response = api_manager.auth_api.register_user(fake_user)
+        with allure.step("Регистрируем пользователя и валидируем ответ"):
+            response = api_manager.auth_api.register_user(test_user, expected_status=201)
+            user = RegisterUserResponse.model_validate_json(response.content)
+            user_ids.append(user.id)
 
-        assert response.status_code == 201
-        user = response.json()
-        user_ids.append(user["id"])
+            assert user.email == test_user.email
+            assert user.fullName == test_user.fullName
+            assert user.id
+            assert Roles.USER in user.roles
 
-        assert user["email"] == fake_user["email"]
-        assert user["fullName"] == fake_user["fullName"]
-        assert user["id"]
-        assert "USER" in user["roles"]
+        with allure.step("Сверяем ID, данные и роль зарегистрированного пользователя в БД"):
+            stored = db_helper.get_user_by_email(test_user.email)
+            assert stored is not None
+            assert (stored.id, stored.full_name, stored.roles) == (user.id, user.fullName, user.roles)
 
+    @pytest.mark.regression
+    @allure.title("Тест регистрации пользователя с помощью Mock")
+    @allure.severity(allure.severity_level.MINOR)
+    def test_register_user_mock(
+        self, api_manager: ApiManager, test_user: UserData, mocker: MockerFixture
+    ) -> None:
+        with allure.step("Подменяем ответ register_user"):
+            payload = RegisterUserResponse(
+                id="test-user-id",
+                email=test_user.email,
+                fullName=test_user.fullName,
+                verified=True,
+                banned=False,
+                roles=[Roles.USER],
+                createdAt=datetime(2025, 1, 1, tzinfo=UTC),
+            )
+            mock_response = mocker.Mock(
+                spec=Response, status_code=201, content=payload.model_dump_json().encode()
+            )
+            register_user = mocker.patch.object(
+                api_manager.auth_api, "register_user", return_value=mock_response
+            )
+
+        with allure.step("Получаем и валидируем ответ регистрации"):
+            response = api_manager.auth_api.register_user(test_user, expected_status=201)
+            register_user.assert_called_once_with(test_user, expected_status=201)
+            user = RegisterUserResponse.model_validate_json(response.content)
+
+        with allure.step("Проверяем поля пользователя"):
+            with allure.step("Проверяем имя и email"):
+                check.equal(user.fullName, test_user.fullName, "Не совпадает fullName")
+                check.equal(user.email, test_user.email, "Не совпадает email")
+
+            with allure.step("Проверяем, что пользователь не заблокирован"):
+                check.equal(user.banned, False, "Поле banned должно быть False")
+
+    @pytest.mark.smoke
+    @allure.title("Вход зарегистрированного пользователя")
     def test_register_and_login_user(
-        self,
-        api_manager: ApiManager,
-        registered_user: RegisteredUser,
-        fake_user: dict[str, str],
+        self, api_manager: ApiManager, registered_user: RegisterUserResponse, test_user: UserData
     ) -> None:
-        login_data = {
-            "email": fake_user["email"],
-            "password": fake_user["password"],
-        }
-        response = api_manager.auth_api.login_user(login_data)
+        response = api_manager.auth_api.login_user(LoginRequest(email=test_user.email, password=test_user.password))
 
         assert response.status_code == 200
-        result = response.json()
+        result = LoginResponse.model_validate_json(response.content)
+        assert result.accessToken
+        assert (result.user.email, result.user.id) == (registered_user.email, registered_user.id)
 
-        assert result["accessToken"]
-        assert result["user"]["email"] == registered_user["email"]
-        assert result["user"]["id"] == registered_user["id"]
-
-    def test_logout(
-        self, api_manager: ApiManager, authenticated_user: RegisteredUser
-    ) -> None:
+    @pytest.mark.regression
+    @allure.title("После выхода токен обновления перестаёт работать")
+    def test_logout(self, api_manager: ApiManager, authenticated_user: RegisterUserResponse) -> None:
         response = api_manager.auth_api.logout()
 
         assert response.status_code == 200
-
+        assert MessageResponse.model_validate_json(response.content).message
         assert "refresh_token" not in api_manager.auth_api.session.cookies
         response = api_manager.auth_api.refresh_tokens()
         assert response.status_code == 401
+        assert ErrorResponse.model_validate_json(response.content).statusCode == 401
 
+    @pytest.mark.regression
+    @allure.title("Обновлённый токен даёт доступ к профилю")
     def test_refresh_tokens(
-        self, api_manager: ApiManager, authenticated_user: RegisteredUser
+        self, api_manager: ApiManager, authenticated_user: RegisterUserResponse
     ) -> None:
         response = api_manager.auth_api.refresh_tokens()
 
         assert response.status_code == 200
-        token = response.json()["accessToken"]
-        assert token
-
-        response = api_manager.user_api.get_current_user(
-            headers={"Authorization": f"Bearer {token}"}
-        )
+        token = TokenResponse.model_validate_json(response.content)
+        api_manager.auth_api.set_access_token(token.accessToken)
+        response = api_manager.user_api.get_current_user()
 
         assert response.status_code == 200
-        assert response.json()["id"] == authenticated_user["id"]
+        assert RegisterUserResponse.model_validate_json(response.content).id == authenticated_user.id
 
-    def test_confirm_email_with_invalid_token(
-        self, api_manager: ApiManager
-    ) -> None:
-        response = api_manager.auth_api.confirm_email("invalid-test-token")
+    @pytest.mark.regression
+    @pytest.mark.parametrize("token", ["invalid-test-token", "00000000-0000-0000-0000-000000000000"])
+    @allure.title("Подтверждение почты с недействительным токеном")
+    def test_confirm_email_with_invalid_token(self, api_manager: ApiManager, token: str) -> None:
+        response = api_manager.auth_api.confirm_email(token)
 
         assert response.status_code == 400
-        assert response.json()["message"] == "Неверный токен"
+        assert ErrorResponse.model_validate_json(response.content).message == "Неверный токен"

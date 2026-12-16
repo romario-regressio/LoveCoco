@@ -1,144 +1,256 @@
+from collections.abc import Callable
+
+import allure
+import pytest
+
 from clients.api_manager import ApiManager
-from data.api_types import Movie, MovieData
+from constants.roles import Roles
+from db_requester.db_helpers import DBHelper
+from entities.user import User
+from models.common_models import ErrorResponse
+from models.movie_models import (
+    CreateMovieRequest,
+    MovieDetails,
+    MovieResponse,
+    MoviesPage,
+    MoviesQuery,
+    MovieWithoutName,
+    UpdateMovieRequest,
+)
 from utils.data_generator import DataGenerator
 
 
+pytestmark = pytest.mark.api
+
+
+@pytest.mark.smoke
+@allure.title("Получение страницы фильмов")
 def test_get_movies(api_manager: ApiManager) -> None:
-    response = api_manager.movies_api.get_movies(
-        params={"page": 1, "pageSize": 2}
-    )
+    with allure.step("Запрашиваем первую страницу из двух фильмов"):
+        response = api_manager.movies_api.get_movies(MoviesQuery(page=1, pageSize=2))
+        assert response.status_code == 200
+        page = MoviesPage.model_validate_json(response.content)
+
+    assert page.page == 1
+    assert page.pageSize == 2
+    assert len(page.movies) <= 2
+
+
+@pytest.mark.smoke
+@allure.title("Получение фильма по ID")
+def test_get_movie(api_manager: ApiManager, created_movie: MovieResponse) -> None:
+    response = api_manager.movies_api.get_movie(created_movie.id)
 
     assert response.status_code == 200
-    page = response.json()
-    assert page["page"] == 1
-    assert page["pageSize"] == 2
-    assert isinstance(page["movies"], list)
-    assert len(page["movies"]) <= 2
+    movie = MovieDetails.model_validate_json(response.content)
+    assert movie.id == created_movie.id
+    assert movie.name == created_movie.name
 
 
-def test_get_movie(
-    api_manager: ApiManager, created_movie: Movie
-) -> None:
-    response = api_manager.movies_api.get_movie(created_movie["id"])
-
-    assert response.status_code == 200
-    movie = response.json()
-
-    assert movie["id"] == created_movie["id"]
-    assert movie["name"] == created_movie["name"]
-
-
+@pytest.mark.regression
+@pytest.mark.db
+@allure.feature("Фильмы")
+@allure.title("Создание фильма и проверка записи в PostgreSQL")
 def test_create_movie(
-    admin_api: ApiManager, fake_movie: MovieData, movie_ids: list[int]
+    super_admin: User, fake_movie: CreateMovieRequest, movie_ids: list[int], db_helper: DBHelper
 ) -> None:
-    response = admin_api.movies_api.create_movie(fake_movie)
+    with allure.step("Создаём фильм и валидируем ответ"):
+        response = super_admin.api.movies_api.create_movie(fake_movie, expected_status=201)
+        movie = MovieResponse.model_validate_json(response.content)
+        movie_ids.append(movie.id)
+        assert movie.name == fake_movie.name
+        assert movie.imageUrl == fake_movie.imageUrl
+        assert movie.price == fake_movie.price
+        assert movie.description == fake_movie.description
+        assert movie.location == fake_movie.location
+        assert movie.published == fake_movie.published
+        assert movie.genreId == fake_movie.genreId
 
-    assert response.status_code == 201
-    movie = response.json()
-    movie_ids.append(movie["id"])
+    with allure.step("Сверяем сохранённые поля фильма в БД"):
+        stored = db_helper.get_movie_by_id(movie.id)
+        assert stored is not None
+        assert (stored.name, stored.price, stored.genre_id, stored.location) == (
+            movie.name, movie.price, movie.genreId, movie.location
+        )
 
-    assert {field: movie[field] for field in fake_movie} == fake_movie
+
+@pytest.mark.regression
+@pytest.mark.slow
+@allure.title("Фильм может создать супер-администратор, обычный пользователь получает 403")
+def test_create_movie_common_user(
+    common_user: User, super_admin: User, fake_movie: CreateMovieRequest, movie_ids: list[int]
+) -> None:
+    denied = common_user.api.movies_api.create_movie(fake_movie)
+    if denied.status_code == 201:
+        movie_ids.append(MovieResponse.model_validate_json(denied.content).id)
+    assert denied.status_code == 403
+    assert ErrorResponse.model_validate_json(denied.content).statusCode == 403
+
+    created = super_admin.api.movies_api.create_movie(fake_movie, expected_status=201)
+    movie = MovieResponse.model_validate_json(created.content)
+    movie_ids.append(movie.id)
+    assert movie.name == fake_movie.name
 
 
+@pytest.mark.regression
+@allure.title("Обновление названия фильма")
 def test_update_movie(
-    admin_api: ApiManager,
-    api_manager: ApiManager,
-    created_movie: Movie,
+    super_admin: User, api_manager: ApiManager, created_movie: MovieResponse
 ) -> None:
-    movie_id = created_movie["id"]
+    movie_id = created_movie.id
     new_name = DataGenerator.generate_random_movie_name()
 
-    updated = admin_api.movies_api.update_movie(movie_id, {"name": new_name})
+    updated = super_admin.api.movies_api.update_movie(movie_id, UpdateMovieRequest(name=new_name))
     assert updated.status_code == 200
+    assert MovieResponse.model_validate_json(updated.content).name == new_name
 
     response = api_manager.movies_api.get_movie(movie_id)
-
     assert response.status_code == 200
-    assert response.json()["name"] == new_name
+    assert MovieDetails.model_validate_json(response.content).name == new_name
 
 
+@pytest.mark.regression
+@pytest.mark.parametrize(
+    "user_fixture,expected_status",
+    [
+        pytest.param("common_user", 403, marks=pytest.mark.slow, id=Roles.USER.value),
+        pytest.param("admin", 403, marks=pytest.mark.slow, id=Roles.ADMIN.value),
+        pytest.param("super_admin", 200, id=Roles.SUPER_ADMIN.value),
+    ],
+)
+@allure.title("Права на удаление фильма ({param_id})")
 def test_delete_movie(
-    admin_api: ApiManager,
+    request: pytest.FixtureRequest,
+    user_fixture: str,
+    expected_status: int,
     api_manager: ApiManager,
-    created_movie: Movie,
+    created_movie: MovieResponse,
     movie_ids: list[int],
 ) -> None:
-    movie_id = created_movie["id"]
+    user: User = request.getfixturevalue(user_fixture)
+    movie_id = created_movie.id
 
-    deleted = admin_api.movies_api.delete_movie(movie_id)
-    assert deleted.status_code == 200
-    movie_ids.remove(movie_id)
-    missing = api_manager.movies_api.get_movie(movie_id)
+    with allure.step(f"Отправляем DELETE от роли {user_fixture}"):
+        deleted = user.api.movies_api.delete_movie(movie_id)
+        if deleted.status_code == 200:
+            movie_ids.remove(movie_id)
+        assert deleted.status_code == expected_status
 
-    assert missing.status_code == 404
+    with allure.step("Проверяем состояние фильма после запроса"):
+        movie = api_manager.movies_api.get_movie(movie_id)
+        if expected_status == 200:
+            assert MovieDetails.model_validate_json(deleted.content).id == movie_id
+            assert movie.status_code == 404
+            assert ErrorResponse.model_validate_json(movie.content).message == "Фильм не найден"
+        else:
+            assert ErrorResponse.model_validate_json(deleted.content).statusCode == 403
+            assert movie.status_code == 200
+            assert MovieDetails.model_validate_json(movie.content).id == movie_id
 
-    assert deleted.json()["id"] == movie_id
-    assert missing.json()["message"] == "Фильм не найден"
 
-
-def test_get_movies_by_price(
+@pytest.mark.regression
+@pytest.mark.parametrize(
+    "filter_params,matches_filter",
+    [
+        (MoviesQuery(minPrice=100, maxPrice=500, createdAt="desc"),
+         lambda movie: 100 <= movie.price <= 500),
+        (MoviesQuery(locations=["MSK"], createdAt="desc"), lambda movie: movie.location == "MSK"),
+        (MoviesQuery(genreId=7, createdAt="desc"), lambda movie: movie.genreId == 7),
+    ],
+    ids=["price", "location", "genre"],
+)
+@allure.title("Фильтрация страницы фильмов ({param_id})")
+def test_get_movies_by_filter(
     api_manager: ApiManager,
-    admin_api: ApiManager,
-    fake_movie: MovieData,
+    super_admin: User,
+    fake_movie: CreateMovieRequest,
     movie_ids: list[int],
+    filter_params: MoviesQuery,
+    matches_filter: Callable[[MovieResponse], bool],
 ) -> None:
-    data: MovieData = {**fake_movie, "price": 250, "published": True}
-    created = admin_api.movies_api.create_movie(data)
-    assert created.status_code == 201
-    movie = created.json()
-    movie_ids.append(movie["id"])
-    response = api_manager.movies_api.get_movies(
-        params={"minPrice": 100, "maxPrice": 500, "createdAt": "desc"}
+    matching_movie = CreateMovieRequest(
+        name=fake_movie.name, imageUrl=fake_movie.imageUrl, description=fake_movie.description,
+        price=250, location="MSK", genreId=7, published=True,
     )
-    assert response.status_code == 200
-    movies = response.json()["movies"]
+    other_movie = CreateMovieRequest(
+        name=DataGenerator.generate_random_movie_name(), imageUrl=fake_movie.imageUrl,
+        description=fake_movie.description, price=750, location="SPB", genreId=8, published=True,
+    )
+    movies_api = super_admin.api.movies_api
+    with allure.step("Создаём подходящий и неподходящий фильмы"):
+        matching_response = movies_api.create_movie(matching_movie, expected_status=201)
+        matching = MovieResponse.model_validate_json(matching_response.content)
+        movie_ids.append(matching.id)
+        other_response = movies_api.create_movie(other_movie, expected_status=201)
+        other = MovieResponse.model_validate_json(other_response.content)
+        movie_ids.append(other.id)
 
-    assert any(item["id"] == movie["id"] for item in movies)
-    assert all(100 <= item["price"] <= 500 for item in movies)
+    with allure.step("Проверяем состав и поля отфильтрованной страницы"):
+        response = api_manager.movies_api.get_movies(filter_params)
+        assert response.status_code == 200
+        page = MoviesPage.model_validate_json(response.content)
+        returned_ids = {movie.id for movie in page.movies}
+        assert matching.id in returned_ids
+        assert other.id not in returned_ids
+        assert all(matches_filter(movie) for movie in page.movies)
 
 
+@pytest.mark.regression
+@allure.title("Ошибка при создании фильма без названия")
 def test_create_movie_without_name(
-    admin_api: ApiManager, fake_movie: MovieData
+    super_admin: User, fake_movie: CreateMovieRequest, movie_ids: list[int]
 ) -> None:
-    data = fake_movie.copy()
-    data.pop("name")
-
-    response = admin_api.movies_api.create_movie(data)
+    data = MovieWithoutName(
+        imageUrl=fake_movie.imageUrl,
+        price=fake_movie.price,
+        description=fake_movie.description,
+        location=fake_movie.location,
+        published=fake_movie.published,
+        genreId=fake_movie.genreId,
+    )
+    response = super_admin.api.movies_api.create_movie(data)
+    if response.status_code == 201:
+        movie_ids.append(MovieResponse.model_validate_json(response.content).id)
 
     assert response.status_code == 400
-    assert "name should not be empty" in response.json()["message"]
+    assert "name should not be empty" in ErrorResponse.model_validate_json(response.content).message
 
 
+@pytest.mark.regression
+@allure.title("Ошибка при создании фильма с повторяющимся названием")
 def test_create_duplicate_movie(
-    admin_api: ApiManager,
-    created_movie: Movie,
-    fake_movie: MovieData,
+    super_admin: User, created_movie: MovieResponse, fake_movie: CreateMovieRequest
 ) -> None:
-    response = admin_api.movies_api.create_movie(fake_movie)
+    response = super_admin.api.movies_api.create_movie(fake_movie)
 
     assert response.status_code == 409
-    message = response.json()["message"]
-    assert message == "Фильм с таким названием уже существует"
+    assert ErrorResponse.model_validate_json(response.content).message == (
+        "Фильм с таким названием уже существует"
+    )
 
 
+@pytest.mark.regression
+@allure.title("Получение отсутствующего фильма")
 def test_get_missing_movie(api_manager: ApiManager) -> None:
     response = api_manager.movies_api.get_movie(999999999)
 
     assert response.status_code == 404
-    assert response.json()["message"] == "Фильм не найден"
+    assert ErrorResponse.model_validate_json(response.content).message == "Фильм не найден"
 
 
-def test_update_missing_movie(
-    admin_api: ApiManager, fake_movie: MovieData
-) -> None:
-    response = admin_api.movies_api.update_movie(999999999, fake_movie)
-
-    assert response.status_code == 404
-    assert response.json()["message"] == "Фильм не найден"
-
-
-def test_delete_missing_movie(admin_api: ApiManager) -> None:
-    response = admin_api.movies_api.delete_movie(999999999)
+@pytest.mark.regression
+@allure.title("Обновление отсутствующего фильма")
+def test_update_missing_movie(super_admin: User, fake_movie: CreateMovieRequest) -> None:
+    response = super_admin.api.movies_api.update_movie(999999999, fake_movie)
 
     assert response.status_code == 404
-    assert response.json()["message"] == "Фильм не найден"
+    assert ErrorResponse.model_validate_json(response.content).message == "Фильм не найден"
+
+
+@pytest.mark.regression
+@allure.title("Удаление отсутствующего фильма")
+def test_delete_missing_movie(super_admin: User) -> None:
+    response = super_admin.api.movies_api.delete_movie(999999999)
+
+    assert response.status_code == 404
+    assert ErrorResponse.model_validate_json(response.content).message == "Фильм не найден"

@@ -5,7 +5,8 @@ from requests import Response, Session
 from config.base_urls import AUTH_BASE_URL
 from config.endpoints import CURRENT_USER, USER_BY_ID, USERS
 from custom_requester.custom_requester import CustomRequester, QueryParams
-from data.api_types import NewUser, UserUpdate
+from models.base_models import TestUser, UserUpdate
+from models.common_models import PaginationQuery
 
 
 class UserApi(CustomRequester):
@@ -17,23 +18,40 @@ class UserApi(CustomRequester):
     ) -> Response:
         return self.send_request("GET", CURRENT_USER, headers=headers)
 
-    def get_user_info(self, user_id: str) -> Response:
-        return self.send_request("GET", USER_BY_ID.format(user_id=user_id))
-
-    def get_users(self, params: QueryParams | None = None) -> Response:
-        return self.send_request("GET", USERS, params=params)
-
-    def create_user(self, data: NewUser) -> Response:
-        return self.send_request("POST", USERS, data=data)
-
-    def update_user(self, user_id: str, data: UserUpdate) -> Response:
+    def get_user(
+        self, user_locator: str, *, expected_status: int | None = None
+    ) -> Response:
         return self.send_request(
-            "PATCH", USER_BY_ID.format(user_id=user_id), data=data
+            "GET",
+            USER_BY_ID.format(user_id=user_locator),
+            expected_status=expected_status,
         )
 
-    def delete_user(self, user_id: str) -> Response:
+    def get_users(self, params: PaginationQuery | QueryParams | None = None) -> Response:
+        return self.send_request("GET", USERS, params=params)
+
+    def create_user(
+        self, data: TestUser, *, expected_status: int | None = 201
+    ) -> Response:
         return self.send_request(
-            "DELETE", USER_BY_ID.format(user_id=user_id)
+            "POST", USERS, data=data, expected_status=expected_status
+        )
+
+    def update_user(
+        self, user_id: str, data: UserUpdate, *, expected_status: int | None = None
+    ) -> Response:
+        return self.send_request(
+            "PATCH",
+            USER_BY_ID.format(user_id=user_id),
+            data=data,
+            expected_status=expected_status,
+        )
+
+    def delete_user(
+        self, user_id: str, *, expected_status: int | None = None
+    ) -> Response:
+        return self.send_request(
+            "DELETE", USER_BY_ID.format(user_id=user_id), expected_status=expected_status
         )
 
     def delete_users(self, *user_ids: str) -> list[Response]:

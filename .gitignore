@@ -11,3 +11,5 @@ __pycache__/
 *.env
 .env
 config/credentials.py
+/allure-results/
+/allure-report/

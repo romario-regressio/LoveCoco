@@ -1,3 +1,14 @@
 Faker==40.44.0
 pytest
 requests
+pydantic
+psycopg2
+python-dotenv
+SQLAlchemy
+fastapi
+uvicorn
+httpx2
+pytest-mock
+allure-pytest
+pytest-check
+pytest-rerunfailures

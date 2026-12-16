@@ -1,50 +1,75 @@
+import allure
+import pytest
+
 from clients.api_manager import ApiManager
-from data.api_types import Movie, PaymentData, RegisteredUser
+from db_requester.db_helpers import DBHelper
+from models.base_models import RegisterUserResponse
+from models.common_models import ErrorResponse, PaginationQuery
+from models.movie_models import MovieResponse
+from models.payment_models import PaymentsPage, PaymentsResponse, PaymentWithoutCard
 
 
+pytestmark = pytest.mark.api
+
+
+@pytest.mark.regression
+@pytest.mark.slow
+@pytest.mark.db
+@pytest.mark.parametrize("send_null", [False, True], ids=["missing-card", "null-card"])
+@allure.title("Запрос без карты отклоняется без записи платежа ({param_id})")
 def test_create_payment_without_card(
     api_manager: ApiManager,
-    authenticated_user: RegisteredUser,
-    created_movie: Movie,
+    authenticated_user: RegisterUserResponse,
+    created_movie: MovieResponse,
+    db_helper: DBHelper,
+    send_null: bool,
 ) -> None:
-    data: PaymentData = {"movieId": created_movie["id"], "amount": 1}
+    data = (
+        PaymentWithoutCard(movieId=created_movie.id, amount=1, card=None)
+        if send_null
+        else PaymentWithoutCard(movieId=created_movie.id, amount=1)
+    )
+    with allure.step("Проверяем, что платежа за тестовый фильм ещё нет"):
+        assert db_helper.count_payments(authenticated_user.id, created_movie.id) == 0
 
-    response = api_manager.payment_api.create_payment(data)
+    with allure.step("Проверяем отказ API и отсутствие платежа в БД"):
+        response = api_manager.payment_api.create_payment(data)
+        assert response.status_code == 400
+        assert "Поле card должно быть объектом" in ErrorResponse.model_validate_json(
+            response.content
+        ).message
+        assert db_helper.count_payments(authenticated_user.id, created_movie.id) == 0
 
-    assert response.status_code == 400
-    assert "Поле card должно быть объектом" in response.json()["message"]
 
-
+@pytest.mark.smoke
+@allure.title("Список платежей нового пользователя")
 def test_get_my_payments(
-    api_manager: ApiManager, authenticated_user: RegisteredUser
+    api_manager: ApiManager, authenticated_user: RegisterUserResponse
 ) -> None:
     response = api_manager.payment_api.get_my_payments()
 
     assert response.status_code == 200
-    payments = response.json()
-
-    assert payments == []
+    assert PaymentsResponse.model_validate_json(response.content).root == []
 
 
+@pytest.mark.regression
+@allure.title("Получение платежей по ID пользователя")
 def test_get_user_payments(
-    admin_api: ApiManager, registered_user: RegisteredUser
+    admin_api: ApiManager, registered_user: RegisterUserResponse
 ) -> None:
-    response = admin_api.payment_api.get_user_payments(registered_user["id"])
+    response = admin_api.payment_api.get_user_payments(registered_user.id)
 
     assert response.status_code == 200
-    payments = response.json()
-
-    assert payments == []
+    assert PaymentsResponse.model_validate_json(response.content).root == []
 
 
+@pytest.mark.smoke
+@allure.title("Получение страницы платежей")
 def test_get_all_payments(admin_api: ApiManager) -> None:
-    response = admin_api.payment_api.get_all_payments(
-        params={"page": 1, "pageSize": 1}
-    )
+    response = admin_api.payment_api.get_all_payments(PaginationQuery(page=1, pageSize=1))
 
     assert response.status_code == 200
-    page = response.json()
-
-    assert page["page"] == 1
-    assert page["pageSize"] == 1
-    assert len(page["payments"]) <= 1
+    page = PaymentsPage.model_validate_json(response.content)
+    assert page.page == 1
+    assert page.pageSize == 1
+    assert len(page.payments) <= 1

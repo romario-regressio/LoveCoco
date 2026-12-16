@@ -8,14 +8,15 @@ from config.endpoints import (
     USER_PAYMENTS,
 )
 from custom_requester.custom_requester import CustomRequester, QueryParams
-from data.api_types import PaymentData
+from models.common_models import PaginationQuery
+from models.payment_models import CreatePaymentRequest, PaymentWithoutCard
 
 
 class PaymentApi(CustomRequester):
     def __init__(self, session: Session) -> None:
         super().__init__(session=session, base_url=PAYMENT_BASE_URL)
 
-    def create_payment(self, data: PaymentData) -> Response:
+    def create_payment(self, data: CreatePaymentRequest | PaymentWithoutCard) -> Response:
         return self.send_request("POST", CREATE_PAYMENT, data=data)
 
     def get_my_payments(self) -> Response:
@@ -27,6 +28,6 @@ class PaymentApi(CustomRequester):
         )
 
     def get_all_payments(
-        self, params: QueryParams | None = None
+        self, params: PaginationQuery | QueryParams | None = None
     ) -> Response:
         return self.send_request("GET", ALL_PAYMENTS, params=params)
