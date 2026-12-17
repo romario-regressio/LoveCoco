@@ -1,4 +1,7 @@
+from http import HTTPStatus
+
 import allure
+from pydantic import SecretStr
 from requests import Response, Session
 
 from config.base_urls import AUTH_BASE_URL
@@ -49,10 +52,10 @@ class AuthApi(CustomRequester):
     @allure.step("Авторизовать сессию")
     def authenticate(self, user_creds: LoginRequest) -> None:
         response = self.login_user(user_creds)
-        assert response.status_code == 200
+        assert response.status_code == HTTPStatus.OK
         login = LoginResponse.model_validate_json(response.content)
         self.set_access_token(login.accessToken)
 
-    def set_access_token(self, token: str) -> None:
-        with allure.step("Установить токен сессии"):
-            self.session.headers["Authorization"] = f"Bearer {token}"
+    @allure.step("Устанавливаем токен для следующих запросов")
+    def set_access_token(self, token: SecretStr) -> None:
+        self.session.headers["Authorization"] = f"Bearer {token.get_secret_value()}"

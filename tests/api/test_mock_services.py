@@ -1,3 +1,4 @@
+from http import HTTPStatus
 import os
 import sys
 from collections.abc import Iterator
@@ -78,7 +79,7 @@ def wiremock_clock_url() -> Iterator[str]:
     mapping = WireMockMapping(
         request=WireMockRequest(method="GET", url=WIREMOCK_CLOCK_PATH),
         response=WireMockResponse(
-            status=200,
+            status=HTTPStatus.OK,
             jsonBody=WorldClockResponse(
                 id="1",
                 currentDateTime="2025-03-08T00:00Z",
@@ -105,7 +106,7 @@ def wiremock_clock_url() -> Iterator[str]:
 def get_holiday(today_client: TestClient, current_date_time: str) -> str:
     request = DateTimeRequest(currentDateTime=current_date_time)
     response = today_client.post("/what_is_today", json=request.model_dump())
-    assert response.status_code == 200
+    assert response.status_code == HTTPStatus.OK
     return WhatIsTodayResponse.model_validate_json(response.content).message
 
 
@@ -124,33 +125,38 @@ class TestTodayIsHolidayServiceAPI:
     )
     @allure.title("Живой WorldClockAPI возвращает текущую минуту UTC")
     def test_worldclockap(self) -> None:
-        started_at = datetime.now(UTC)
-        world_clock = get_worldclockap_time()
+        with allure.step("Получаем текущее время от WorldClockAPI"):
+            started_at = datetime.now(UTC)
+            world_clock = get_worldclockap_time()
 
-        assert_current_utc_minute(world_clock.currentDateTime, started_at)
+        with allure.step("Проверяем, что сервис вернул текущую минуту UTC"):
+            assert_current_utc_minute(world_clock.currentDateTime, started_at)
 
     @pytest.mark.skipif(
         os.getenv("RUN_LIVE_WORLDCLOCK") != "1", reason="Требуется внешний WorldClockAPI"
     )
     @allure.title("Сервис праздников обрабатывает дату живого WorldClockAPI")
     def test_what_is_today(self, today_client: TestClient) -> None:
-        world_clock = get_worldclockap_time()
+        with allure.step("Получаем время и проверяем, что сервис вернул ответ о празднике"):
+            world_clock = get_worldclockap_time()
 
-        assert get_holiday(today_client, world_clock.currentDateTime)
+            assert get_holiday(today_client, world_clock.currentDateTime)
 
     @allure.title("Новый год для даты, возвращённой Mock")
     def test_what_is_today_BY_MOCK(
         self, mocker: MockerFixture, today_client: TestClient
     ) -> None:
-        clock = mocker.patch(
-            f"{__name__}.get_worldclockap_time",
-            return_value=mocker.Mock(currentDateTime="2025-01-01T00:00Z"),
-        )
+        with allure.step("Подменяем время на 1 января"):
+            clock = mocker.patch(
+                f"{__name__}.get_worldclockap_time",
+                return_value=mocker.Mock(currentDateTime="2025-01-01T00:00Z"),
+            )
 
-        world_clock = get_worldclockap_time()
+        with allure.step("Проверяем, что сервис распознал Новый год и использовал заглушку"):
+            world_clock = get_worldclockap_time()
 
-        assert get_holiday(today_client, world_clock.currentDateTime) == "Новый год"
-        clock.assert_called_once_with()
+            assert get_holiday(today_client, world_clock.currentDateTime) == "Новый год"
+            clock.assert_called_once_with()
 
     @allure.title("День Победы для даты, возвращённой Stub")
     def test_what_is_today_BY_STUB(
@@ -159,34 +165,40 @@ class TestTodayIsHolidayServiceAPI:
         def stub_get_worldclockap_time() -> DateTimeRequest:
             return DateTimeRequest(currentDateTime="2025-05-09T00:00Z")
 
-        monkeypatch.setattr(
-            sys.modules[__name__], "get_worldclockap_time", stub_get_worldclockap_time
-        )
+        with allure.step("Подменяем источник времени значением за 9 мая"):
+            monkeypatch.setattr(
+                sys.modules[__name__], "get_worldclockap_time", stub_get_worldclockap_time
+            )
 
-        world_clock = get_worldclockap_time()
+        with allure.step("Проверяем, что сервис распознал День Победы"):
+            world_clock = get_worldclockap_time()
 
-        assert get_holiday(today_client, world_clock.currentDateTime) == "День Победы"
+            assert get_holiday(today_client, world_clock.currentDateTime) == "День Победы"
 
     @allure.title("8 марта для даты, возвращённой WireMock")
     def test_what_is_today_BY_WIREMOCK(
         self, wiremock_clock_url: str, today_client: TestClient
     ) -> None:
-        response = requests.get(wiremock_clock_url, timeout=5)
-        response.raise_for_status()
-        world_clock = WorldClockResponse.model_validate_json(response.content)
+        with allure.step("Получаем фиксированную дату из WireMock"):
+            response = requests.get(wiremock_clock_url, timeout=5)
+            response.raise_for_status()
+            world_clock = WorldClockResponse.model_validate_json(response.content)
 
-        assert get_holiday(today_client, world_clock.currentDateTime) == (
-            "Международный женский день"
-        )
+        with allure.step("Проверяем, что сервис распознал 8 марта"):
+            assert get_holiday(today_client, world_clock.currentDateTime) == (
+                "Международный женский день"
+            )
 
     @allure.title("Fake API возвращает текущую минуту UTC")
     def test_fake_worldclockap(self, fake_clock_client: TestClient) -> None:
-        started_at = datetime.now(UTC)
-        response = fake_clock_client.get(FAKE_CLOCK_PATH)
-        assert response.status_code == 200
-        world_clock = WorldClockResponse.model_validate_json(response.content)
+        with allure.step("Получаем текущее время от тестового сервиса"):
+            started_at = datetime.now(UTC)
+            response = fake_clock_client.get(FAKE_CLOCK_PATH)
+            assert response.status_code == HTTPStatus.OK
+            world_clock = WorldClockResponse.model_validate_json(response.content)
 
-        assert_current_utc_minute(world_clock.currentDateTime, started_at)
+        with allure.step("Сверяем полученное время с текущей минутой UTC"):
+            assert_current_utc_minute(world_clock.currentDateTime, started_at)
 
     @pytest.mark.parametrize(
         ("date", "expected_holiday"),
@@ -203,8 +215,10 @@ class TestTodayIsHolidayServiceAPI:
         date: str,
         expected_holiday: str,
     ) -> None:
-        response = fake_clock_client.get(FAKE_CLOCK_PATH, params=FakeClockQuery(at=date).model_dump())
-        assert response.status_code == 200
-        world_clock = WorldClockResponse.model_validate_json(response.content)
+        with allure.step("Запрашиваем заданную дату у тестового сервиса"):
+            response = fake_clock_client.get(FAKE_CLOCK_PATH, params=FakeClockQuery(at=date).model_dump())
+            assert response.status_code == HTTPStatus.OK
+            world_clock = WorldClockResponse.model_validate_json(response.content)
 
-        assert get_holiday(today_client, world_clock.currentDateTime) == expected_holiday
+        with allure.step("Сравниваем результат с ожидаемым праздником"):
+            assert get_holiday(today_client, world_clock.currentDateTime) == expected_holiday

@@ -1,13 +1,16 @@
 from collections.abc import Iterator
+from http import HTTPStatus
 from uuid import uuid4
+
 import pytest
 import requests
 from requests import Session
 from sqlalchemy.orm import Session as DBSession
+
 from clients.api_manager import ApiManager
 from constants.roles import Roles
 from data.auth.register_data import get_register_payload
-from models.base_models import LoginRequest, RegisterUserResponse, TestUser, UserUpdate
+from models.base_models import CreatedUserId, LoginRequest, RegisterUserResponse, TestUser, UserUpdate
 from models.genre_models import GenreRequest, GenreResponse
 from models.movie_models import CreateMovieRequest, MovieResponse
 from utils.data_generator import DataGenerator
@@ -61,19 +64,23 @@ def admin_api() -> Iterator[ApiManager]:
 @pytest.fixture
 def user_ids(admin_api: ApiManager) -> Iterator[list[str]]:
     ids: list[str] = []
-    yield ids
-    for user_id in ids:
-        admin_api.user_api.delete_user(user_id, expected_status=200)
+    try:
+        yield ids
+    finally:
+        for user_id in ids:
+            admin_api.user_api.delete_user(user_id, expected_status=HTTPStatus.OK)
 
 
 @pytest.fixture
 def registered_user(
-    api_manager: ApiManager, test_user: TestUser, user_ids: list[str]
-) -> RegisterUserResponse:
-    response = api_manager.auth_api.register_user(test_user, expected_status=201)
-    user = RegisterUserResponse.model_validate_json(response.content)
-    user_ids.append(user.id)
-    return user
+    api_manager: ApiManager, test_user: TestUser, admin_api: ApiManager
+) -> Iterator[RegisterUserResponse]:
+    response = api_manager.auth_api.register_user(test_user, expected_status=HTTPStatus.CREATED)
+    user_id = CreatedUserId.model_validate_json(response.content).id
+    try:
+        yield RegisterUserResponse.model_validate_json(response.content)
+    finally:
+        admin_api.user_api.delete_user(user_id, expected_status=HTTPStatus.OK)
 
 
 @pytest.fixture
@@ -106,7 +113,7 @@ def movie_ids(super_admin: User) -> Iterator[list[int]]:
     ids: list[int] = []
     yield ids
     for movie_id in ids:
-        super_admin.api.movies_api.delete_movie(movie_id, expected_status=200)
+        super_admin.api.movies_api.delete_movie(movie_id, expected_status=HTTPStatus.OK)
 
 
 @pytest.fixture
@@ -114,7 +121,7 @@ def created_movie(
     super_admin: User, fake_movie: CreateMovieRequest, movie_ids: list[int]
 ) -> MovieResponse:
     response = super_admin.api.movies_api.create_movie(
-        fake_movie, expected_status=201
+        fake_movie, expected_status=HTTPStatus.CREATED
     )
     movie = MovieResponse.model_validate_json(response.content)
     movie_ids.append(movie.id)
@@ -126,7 +133,7 @@ def genre_ids(admin_api: ApiManager) -> Iterator[list[int]]:
     ids: list[int] = []
     yield ids
     for genre_id in ids:
-        admin_api.genres_api.delete_genre(genre_id, expected_status=200)
+        admin_api.genres_api.delete_genre(genre_id, expected_status=HTTPStatus.OK)
 
 
 @pytest.fixture
@@ -138,7 +145,7 @@ def fake_genre() -> GenreRequest:
 def created_genre(
     admin_api: ApiManager, fake_genre: GenreRequest, genre_ids: list[int]
 ) -> GenreResponse:
-    response = admin_api.genres_api.create_genre(fake_genre, expected_status=201)
+    response = admin_api.genres_api.create_genre(fake_genre, expected_status=HTTPStatus.CREATED)
     genre = GenreResponse.model_validate_json(response.content)
     genre_ids.append(genre.id)
     return genre
@@ -193,7 +200,7 @@ def creation_user_data(test_user: TestUser) -> TestUser:
 
 
 @pytest.fixture
-def common_user(user_session, super_admin, creation_user_data, user_ids):
+def common_user(user_session, super_admin, creation_user_data) -> Iterator[User]:
     new_session = user_session()
 
     common_user = User(
@@ -203,14 +210,17 @@ def common_user(user_session, super_admin, creation_user_data, user_ids):
         new_session)
 
     response = super_admin.api.user_api.create_user(creation_user_data)
-    created_user = RegisterUserResponse.model_validate_json(response.content)
-    user_ids.append(created_user.id)
-    common_user.api.auth_api.authenticate(common_user.creds)
-    return common_user
+    user_id = CreatedUserId.model_validate_json(response.content).id
+    try:
+        RegisterUserResponse.model_validate_json(response.content)
+        common_user.api.auth_api.authenticate(common_user.creds)
+        yield common_user
+    finally:
+        super_admin.api.user_api.delete_user(user_id, expected_status=HTTPStatus.OK)
 
 
 @pytest.fixture
-def admin(user_session, super_admin, user_ids):
+def admin(user_session, super_admin) -> Iterator[User]:
     new_session = user_session()
     update = UserUpdate(roles=[Roles.ADMIN], verified=True, banned=False)
     user_data = TestUser(
@@ -225,9 +235,11 @@ def admin(user_session, super_admin, user_ids):
         new_session)
 
     response = super_admin.api.user_api.create_user(user_data)
-    created_user = RegisterUserResponse.model_validate_json(response.content)
-    user_ids.append(created_user.id)
-
-    super_admin.api.user_api.update_user(created_user.id, update, expected_status=200)
-    admin.api.auth_api.authenticate(admin.creds)
-    return admin
+    user_id = CreatedUserId.model_validate_json(response.content).id
+    try:
+        RegisterUserResponse.model_validate_json(response.content)
+        super_admin.api.user_api.update_user(user_id, update, expected_status=HTTPStatus.OK)
+        admin.api.auth_api.authenticate(admin.creds)
+        yield admin
+    finally:
+        super_admin.api.user_api.delete_user(user_id, expected_status=HTTPStatus.OK)

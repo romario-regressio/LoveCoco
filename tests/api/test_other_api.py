@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from http import HTTPStatus
 from uuid import uuid4
 
 import allure
@@ -25,14 +26,15 @@ pytestmark = pytest.mark.regression
 @allure.feature("Пользователи")
 @allure.title("Чтение тестового пользователя из БД")
 def test_db_requests(db_helper: DBHelper, created_test_user: UserDBModel) -> None:
-    user_id = created_test_user.id
-    email = created_test_user.email
-    db_helper.db_session.expunge(created_test_user)
+    with allure.step("Читаем пользователя заново из БД и сверяем данные"):
+        user_id = created_test_user.id
+        email = created_test_user.email
+        db_helper.db_session.expunge(created_test_user)
 
-    user = db_helper.get_user_by_id(user_id)
-    assert user is not None
-    check.equal(user.email, email)
-    check.is_true(db_helper.user_exists_by_email(email))
+        user = db_helper.get_user_by_id(user_id)
+        assert user is not None
+        check.equal(user.email, email)
+        check.is_true(db_helper.user_exists_by_email(email))
 
 
 @pytest.mark.db
@@ -43,21 +45,25 @@ def test_db_requests(db_helper: DBHelper, created_test_user: UserDBModel) -> Non
 def test_create_and_delete_movie_db(
     super_admin: User, db_helper: DBHelper, fake_movie: CreateMovieRequest, movie_ids: list[int]
 ) -> None:
-    assert db_helper.get_movie_by_name(fake_movie.name) is None
+    with allure.step("Проверяем, что фильма с таким названием ещё нет"):
+        assert db_helper.get_movie_by_name(fake_movie.name) is None
 
-    response = super_admin.api.movies_api.create_movie(fake_movie, expected_status=201)
-    movie_id = MovieResponse.model_validate_json(response.content).id
-    movie_ids.append(movie_id)
+    with allure.step("Создаём фильм через API и сохраняем ID для очистки"):
+        response = super_admin.api.movies_api.create_movie(fake_movie, expected_status=HTTPStatus.CREATED)
+        movie_id = MovieResponse.model_validate_json(response.content).id
+        movie_ids.append(movie_id)
 
-    movie = db_helper.get_movie_by_id(movie_id)
-    assert movie is not None
-    check.equal(movie.name, fake_movie.name)
+    with allure.step("Сверяем запись фильма с данными запроса"):
+        movie = db_helper.get_movie_by_id(movie_id)
+        assert movie is not None
+        check.equal(movie.name, fake_movie.name)
 
-    deleted = super_admin.api.movies_api.delete_movie(movie_id, expected_status=200)
-    movie_ids.remove(movie_id)
-    check.equal(MovieDetails.model_validate_json(deleted.content).id, movie_id)
+    with allure.step("Удаляем фильм через API и проверяем исчезновение записи из БД"):
+        deleted = super_admin.api.movies_api.delete_movie(movie_id, expected_status=HTTPStatus.OK)
+        movie_ids.remove(movie_id)
+        check.equal(MovieDetails.model_validate_json(deleted.content).id, movie_id)
 
-    check.is_none(db_helper.get_movie_by_id(movie_id))
+        check.is_none(db_helper.get_movie_by_id(movie_id))
 
 
 @pytest.mark.db
@@ -68,39 +74,42 @@ def test_create_and_delete_movie_db(
 def test_delete_movie(
     super_admin: User, db_session: Session, db_helper: DBHelper, fake_movie: CreateMovieRequest
 ) -> None:
-    genre_id = db_session.execute(
-        select(GenreDBModel.id).order_by(GenreDBModel.id).limit(1)
-    ).scalar_one()
-    movie = MovieDBModel(
-        name=fake_movie.name,
-        price=fake_movie.price,
-        description=fake_movie.description,
-        image_url=fake_movie.imageUrl,
-        location=fake_movie.location,
-        published=True,
-        rating=0.0,
-        genre_id=genre_id,
-        created_at=datetime.now(timezone.utc).replace(tzinfo=None),
-    )
-    db_session.add(movie)
-    db_session.flush()
-    movie_id = movie.id
-    db_session.commit()
+    with allure.step("Добавляем фильм напрямую в БД для проверки удаления через API"):
+        genre_id = db_session.execute(
+            select(GenreDBModel.id).order_by(GenreDBModel.id).limit(1)
+        ).scalar_one()
+        movie = MovieDBModel(
+            name=fake_movie.name,
+            price=fake_movie.price,
+            description=fake_movie.description,
+            image_url=fake_movie.imageUrl,
+            location=fake_movie.location,
+            published=True,
+            rating=0.0,
+            genre_id=genre_id,
+            created_at=datetime.now(timezone.utc).replace(tzinfo=None),
+        )
+        db_session.add(movie)
+        db_session.flush()
+        movie_id = movie.id
+        db_session.commit()
 
     try:
-        assert db_helper.get_movie_by_id(movie_id) is not None
+        with allure.step("Подтверждаем наличие фильма и удаляем его через API"):
+            assert db_helper.get_movie_by_id(movie_id) is not None
+            deleted = super_admin.api.movies_api.delete_movie(movie_id, expected_status=HTTPStatus.OK)
+            check.equal(MovieDetails.model_validate_json(deleted.content).id, movie_id)
 
-        deleted = super_admin.api.movies_api.delete_movie(movie_id, expected_status=200)
-        check.equal(MovieDetails.model_validate_json(deleted.content).id, movie_id)
-
-        missing = super_admin.api.movies_api.get_movie(movie_id)
-        assert missing.status_code == 404
-        check.equal(ErrorResponse.model_validate_json(missing.content).message, "Фильм не найден")
-        check.is_none(db_helper.get_movie_by_id(movie_id))
+        with allure.step("Проверяем отсутствие фильма в API и БД"):
+            missing = super_admin.api.movies_api.get_movie(movie_id)
+            assert missing.status_code == HTTPStatus.NOT_FOUND
+            check.equal(ErrorResponse.model_validate_json(missing.content).message, "Фильм не найден")
+            check.is_none(db_helper.get_movie_by_id(movie_id))
     finally:
-        db_session.rollback()
-        db_session.execute(delete(MovieDBModel).where(MovieDBModel.id == movie_id))
-        db_session.commit()
+        with allure.step("Удаляем тестовую запись, если она осталась после проверки"):
+            db_session.rollback()
+            db_session.execute(delete(MovieDBModel).where(MovieDBModel.id == movie_id))
+            db_session.commit()
 
 
 @pytest.mark.db

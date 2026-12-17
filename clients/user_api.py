@@ -1,4 +1,5 @@
 from collections.abc import Mapping
+from http import HTTPStatus
 
 import allure
 from requests import Response, Session
@@ -36,7 +37,7 @@ class UserApi(CustomRequester):
 
     @allure.step("Создать пользователя")
     def create_user(
-        self, data: TestUser, *, expected_status: int | None = 201
+        self, data: TestUser, *, expected_status: int | None = HTTPStatus.CREATED
     ) -> Response:
         return self.send_request(
             "POST", USERS, data=data, expected_status=expected_status

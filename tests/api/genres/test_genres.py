@@ -1,3 +1,5 @@
+from http import HTTPStatus
+
 import allure
 import pytest
 from pytest_check import check
@@ -18,20 +20,24 @@ pytestmark = [
 @pytest.mark.smoke
 @allure.title("Получение списка жанров")
 def test_get_genres(api_manager: ApiManager, created_genre: GenreResponse) -> None:
-    response = api_manager.genres_api.get_genres()
+    with allure.step("Запрашиваем список жанров"):
+        response = api_manager.genres_api.get_genres()
 
-    assert response.status_code == 200
-    genres = GenresResponse.model_validate_json(response.content)
-    check.is_in(created_genre, genres.root)
+    with allure.step("Проверяем, что тестовый жанр есть в списке"):
+        assert response.status_code == HTTPStatus.OK
+        genres = GenresResponse.model_validate_json(response.content)
+        check.is_in(created_genre, genres.root)
 
 
 @pytest.mark.smoke
 @allure.title("Получение жанра по ID")
 def test_get_genre(api_manager: ApiManager, created_genre: GenreResponse) -> None:
-    response = api_manager.genres_api.get_genre(created_genre.id)
+    with allure.step("Запрашиваем тестовый жанр по ID"):
+        response = api_manager.genres_api.get_genre(created_genre.id)
 
-    assert response.status_code == 200
-    check.equal(GenreResponse.model_validate_json(response.content), created_genre)
+    with allure.step("Сверяем ответ с данными созданного жанра"):
+        assert response.status_code == HTTPStatus.OK
+        check.equal(GenreResponse.model_validate_json(response.content), created_genre)
 
 
 @pytest.mark.regression
@@ -47,7 +53,7 @@ def test_create_genre(
 ) -> None:
     request = GenreRequest(name=f"{fake_genre.name} {suffix}")
     with allure.step("Создаём жанр и валидируем ответ"):
-        response = admin_api.genres_api.create_genre(request, expected_status=201)
+        response = admin_api.genres_api.create_genre(request, expected_status=HTTPStatus.CREATED)
         genre = GenreResponse.model_validate_json(response.content)
         genre_ids.append(genre.id)
         check.equal(genre.name, request.name)
@@ -64,11 +70,13 @@ def test_create_genre(
 def test_delete_genre(
     admin_api: ApiManager, api_manager: ApiManager, created_genre: GenreResponse, genre_ids: list[int]
 ) -> None:
-    genre_id = created_genre.id
-    deleted = admin_api.genres_api.delete_genre(genre_id, expected_status=200)
-    genre_ids.remove(genre_id)
-    missing = api_manager.genres_api.get_genre(genre_id)
+    with allure.step("Удаляем тестовый жанр и снимаем его с автоочистки"):
+        genre_id = created_genre.id
+        deleted = admin_api.genres_api.delete_genre(genre_id, expected_status=HTTPStatus.OK)
+        genre_ids.remove(genre_id)
+    with allure.step("Проверяем, что удалённый жанр больше не находится по ID"):
+        missing = api_manager.genres_api.get_genre(genre_id)
 
-    assert missing.status_code == 404
-    check.equal(GenreResponse.model_validate_json(deleted.content).id, genre_id)
-    check.equal(ErrorResponse.model_validate_json(missing.content).message, "Жанр не найден")
+        assert missing.status_code == HTTPStatus.NOT_FOUND
+        check.equal(GenreResponse.model_validate_json(deleted.content).id, genre_id)
+        check.equal(ErrorResponse.model_validate_json(missing.content).message, "Жанр не найден")

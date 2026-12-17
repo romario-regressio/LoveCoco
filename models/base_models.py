@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationInfo, field_validator
 
 from constants.roles import Roles
 from constants.validation import EMAIL_PATTERN
@@ -43,6 +43,12 @@ class UserResponse(BaseModel):
     banned: Optional[bool] = None
 
 
+class CreatedUserId(BaseModel):
+    model_config = ConfigDict(hide_input_in_errors=True)
+
+    id: str
+
+
 class RegisterUserResponse(UserResponse):
     """Данные пользователя с идентификатором."""
     id: str
@@ -70,7 +76,7 @@ class LoginRequest(BaseModel):
 class TokenResponse(BaseModel):
     model_config = ConfigDict(hide_input_in_errors=True)
 
-    accessToken: str = Field(min_length=1, repr=False)
+    accessToken: SecretStr = Field(min_length=1, repr=False)
     expiresIn: int
 
 

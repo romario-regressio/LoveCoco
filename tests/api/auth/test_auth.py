@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from http import HTTPStatus
 
 import allure
 import pytest
@@ -9,7 +10,8 @@ from requests import Response
 from clients.api_manager import ApiManager
 from constants.roles import Roles
 from db_requester.db_helpers import DBHelper
-from models.base_models import LoginRequest, LoginResponse, RegisterUserResponse, TestUser as UserData, TokenResponse
+from models.base_models import CreatedUserId, LoginRequest, LoginResponse, RegisterUserResponse, TokenResponse
+from models.base_models import TestUser as UserData
 from models.common_models import ErrorResponse, MessageResponse
 
 
@@ -30,9 +32,9 @@ class TestAuth:
         db_helper: DBHelper,
     ) -> None:
         with allure.step("Регистрируем пользователя и валидируем ответ"):
-            response = api_manager.auth_api.register_user(test_user, expected_status=201)
+            response = api_manager.auth_api.register_user(test_user, expected_status=HTTPStatus.CREATED)
+            user_ids.append(CreatedUserId.model_validate_json(response.content).id)
             user = RegisterUserResponse.model_validate_json(response.content)
-            user_ids.append(user.id)
 
             check.equal(user.email, test_user.email)
             check.equal(user.fullName, test_user.fullName)
@@ -63,15 +65,15 @@ class TestAuth:
                 createdAt=datetime(2025, 1, 1, tzinfo=UTC),
             )
             mock_response = mocker.Mock(
-                spec=Response, status_code=201, content=payload.model_dump_json().encode()
+                spec=Response, status_code=HTTPStatus.CREATED, content=payload.model_dump_json().encode()
             )
             register_user = mocker.patch.object(
                 api_manager.auth_api, "register_user", return_value=mock_response
             )
 
         with allure.step("Получаем и валидируем ответ регистрации"):
-            response = api_manager.auth_api.register_user(test_user, expected_status=201)
-            register_user.assert_called_once_with(test_user, expected_status=201)
+            response = api_manager.auth_api.register_user(test_user, expected_status=HTTPStatus.CREATED)
+            register_user.assert_called_once_with(test_user, expected_status=HTTPStatus.CREATED)
             user = RegisterUserResponse.model_validate_json(response.content)
 
         with allure.step("Проверяем поля пользователя"):
@@ -87,49 +89,58 @@ class TestAuth:
     def test_register_and_login_user(
         self, api_manager: ApiManager, registered_user: RegisterUserResponse, test_user: UserData
     ) -> None:
-        response = api_manager.auth_api.login_user(LoginRequest(email=test_user.email, password=test_user.password))
+        with allure.step("Входим с данными зарегистрированного пользователя"):
+            login_data = LoginRequest(email=test_user.email, password=test_user.password)
+            response = api_manager.auth_api.login_user(login_data)
 
-        assert response.status_code == 200
-        result = LoginResponse.model_validate_json(response.content)
-        assert result.accessToken
-        check.equal(result.user.email, registered_user.email)
-        check.equal(result.user.id, registered_user.id)
+        with allure.step("Проверяем, что токен выдан для нужного пользователя"):
+            assert response.status_code == HTTPStatus.OK
+            result = LoginResponse.model_validate_json(response.content)
+            assert result.accessToken
+            check.equal(result.user.email, registered_user.email)
+            check.equal(result.user.id, registered_user.id)
 
     @pytest.mark.regression
     @allure.title("После выхода токен обновления перестаёт работать")
     def test_logout(self, api_manager: ApiManager, authenticated_user: RegisterUserResponse) -> None:
-        response = api_manager.auth_api.logout()
+        with allure.step("Выходим из системы и проверяем удаление cookie"):
+            response = api_manager.auth_api.logout()
 
-        assert response.status_code == 200
-        check.is_true(MessageResponse.model_validate_json(response.content).message)
-        check.is_false(
-            "refresh_token" in api_manager.auth_api.session.cookies,
-            "После выхода осталась cookie refresh_token",
-        )
-        response = api_manager.auth_api.refresh_tokens()
-        assert response.status_code == 401
-        check.equal(ErrorResponse.model_validate_json(response.content).statusCode, 401)
+            assert response.status_code == HTTPStatus.OK
+            check.is_true(MessageResponse.model_validate_json(response.content).message)
+            check.is_false(
+                "refresh_token" in api_manager.auth_api.session.cookies,
+                "После выхода осталась cookie refresh_token",
+            )
+        with allure.step("Проверяем, что после выхода обновление токенов отклоняется"):
+            response = api_manager.auth_api.refresh_tokens()
+            assert response.status_code == HTTPStatus.UNAUTHORIZED
+            check.equal(ErrorResponse.model_validate_json(response.content).statusCode, HTTPStatus.UNAUTHORIZED)
 
     @pytest.mark.regression
     @allure.title("Обновлённый токен даёт доступ к профилю")
     def test_refresh_tokens(
         self, api_manager: ApiManager, authenticated_user: RegisterUserResponse
     ) -> None:
-        response = api_manager.auth_api.refresh_tokens()
+        with allure.step("Обновляем токен и проверяем ответ сервера"):
+            response = api_manager.auth_api.refresh_tokens()
 
-        assert response.status_code == 200
-        token = TokenResponse.model_validate_json(response.content)
-        api_manager.auth_api.set_access_token(token.accessToken)
-        response = api_manager.user_api.get_current_user()
+            assert response.status_code == HTTPStatus.OK
+            token = TokenResponse.model_validate_json(response.content)
+        with allure.step("Запрашиваем профиль с новым токеном и сверяем ID"):
+            api_manager.auth_api.set_access_token(token.accessToken)
+            response = api_manager.user_api.get_current_user()
 
-        assert response.status_code == 200
-        check.equal(RegisterUserResponse.model_validate_json(response.content).id, authenticated_user.id)
+            assert response.status_code == HTTPStatus.OK
+            check.equal(RegisterUserResponse.model_validate_json(response.content).id, authenticated_user.id)
 
     @pytest.mark.regression
     @pytest.mark.parametrize("token", ["invalid-test-token", "00000000-0000-0000-0000-000000000000"])
     @allure.title("Подтверждение почты с недействительным токеном")
     def test_confirm_email_with_invalid_token(self, api_manager: ApiManager, token: str) -> None:
-        response = api_manager.auth_api.confirm_email(token)
+        with allure.step("Отправляем недействительный токен подтверждения"):
+            response = api_manager.auth_api.confirm_email(token)
 
-        assert response.status_code == 400
-        check.equal(ErrorResponse.model_validate_json(response.content).message, "Неверный токен")
+        with allure.step("Проверяем код и причину отказа"):
+            assert response.status_code == HTTPStatus.BAD_REQUEST
+            check.equal(ErrorResponse.model_validate_json(response.content).message, "Неверный токен")
