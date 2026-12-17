@@ -1,6 +1,7 @@
 import allure
 import pytest
 from pydantic import ValidationError
+from pytest_check import check
 
 from clients.api_manager import ApiManager
 from constants.roles import Roles
@@ -10,7 +11,11 @@ from models.base_models import RegisterUserResponse, TestUser as UserData, UserR
 from models.common_models import EmptyResponse, ErrorResponse, PaginationQuery
 
 
-pytestmark = pytest.mark.api
+pytestmark = [
+    pytest.mark.api,
+    allure.epic("Cinescope API"),
+    allure.feature("Пользователи"),
+]
 
 
 @pytest.mark.smoke
@@ -20,8 +25,8 @@ def test_user_me(api_manager: ApiManager, authenticated_user: RegisterUserRespon
 
     assert response.status_code == 200
     user = RegisterUserResponse.model_validate_json(response.content)
-    assert user.email == authenticated_user.email
-    assert user.id == authenticated_user.id
+    check.equal(user.email, authenticated_user.email)
+    check.equal(user.id, authenticated_user.id)
 
 
 @pytest.mark.regression
@@ -30,14 +35,15 @@ def test_user_me(api_manager: ApiManager, authenticated_user: RegisterUserRespon
 def test_get_user_info(admin: User, super_admin: User, registered_user: RegisterUserResponse) -> None:
     admin_record = super_admin.api.user_api.get_user(admin.email, expected_status=200)
     admin_user = RegisterUserResponse.model_validate_json(admin_record.content)
-    assert admin_user.roles == [Roles.ADMIN]
+    check.equal(admin_user.roles, [Roles.ADMIN])
 
     response_by_id = admin.api.user_api.get_user(registered_user.id, expected_status=200)
     response_by_email = admin.api.user_api.get_user(registered_user.email, expected_status=200)
     user_by_id = RegisterUserResponse.model_validate_json(response_by_id.content)
     user_by_email = RegisterUserResponse.model_validate_json(response_by_email.content)
-    assert user_by_id == user_by_email
-    assert (user_by_id.id, user_by_id.email) == (registered_user.id, registered_user.email)
+    check.equal(user_by_id, user_by_email)
+    check.equal(user_by_id.id, registered_user.id)
+    check.equal(user_by_id.email, registered_user.email)
 
 
 @pytest.mark.regression
@@ -45,7 +51,7 @@ def test_get_user_info(admin: User, super_admin: User, registered_user: Register
 def test_get_user_by_id_common_user(common_user: User) -> None:
     response = common_user.api.user_api.get_user(common_user.email, expected_status=403)
 
-    assert ErrorResponse.model_validate_json(response.content).statusCode == 403
+    check.equal(ErrorResponse.model_validate_json(response.content).statusCode, 403)
 
 
 @pytest.mark.smoke
@@ -56,9 +62,9 @@ def test_get_users(admin_api: ApiManager, page_size: int) -> None:
 
     assert response.status_code == 200
     page = UsersPage.model_validate_json(response.content)
-    assert page.page == 1
-    assert page.pageSize == page_size
-    assert len(page.users) <= page_size
+    check.equal(page.page, 1)
+    check.equal(page.pageSize, page_size)
+    check.less_equal(len(page.users), page_size)
 
 
 @pytest.mark.regression
@@ -68,11 +74,11 @@ def test_create_user(super_admin: User, creation_user_data: UserData, user_ids: 
     created = RegisterUserResponse.model_validate_json(response.content)
     user_ids.append(created.id)
 
-    assert created.email == creation_user_data.email
-    assert created.fullName == creation_user_data.fullName
-    assert created.roles == creation_user_data.roles
-    assert created.verified is True
-    assert created.banned is False
+    check.equal(created.email, creation_user_data.email)
+    check.equal(created.fullName, creation_user_data.fullName)
+    check.equal(created.roles, creation_user_data.roles)
+    check.is_(created.verified, True)
+    check.is_(created.banned, False)
 
 
 @pytest.mark.regression
@@ -95,15 +101,15 @@ def test_update_user(
     with allure.step("Обновляем статус подтверждения через API"):
         response = admin_api.user_api.update_user(user_id, data, expected_status=200)
         user = UserResponse.model_validate_json(response.content)
-        assert user.email == registered_user.email
-        assert user.verified is verified
+        check.equal(user.email, registered_user.email)
+        check.is_(user.verified, verified)
 
     with allure.step("Сверяем новый статус в API и PostgreSQL"):
         response = admin_api.user_api.get_user(user_id, expected_status=200)
-        assert RegisterUserResponse.model_validate_json(response.content).verified is verified
+        check.is_(RegisterUserResponse.model_validate_json(response.content).verified, verified)
         stored = db_helper.get_user_by_email(registered_user.email)
         assert stored is not None
-        assert stored.verified is verified
+        check.is_(stored.verified, verified)
 
 
 @pytest.mark.regression
@@ -116,5 +122,5 @@ def test_delete_user(
     user_ids.remove(user_id)
     missing = admin_api.user_api.get_user(user_id, expected_status=200)
 
-    assert RegisterUserResponse.model_validate_json(deleted.content).id == user_id
-    assert EmptyResponse.model_validate_json(missing.content) == EmptyResponse()
+    check.equal(RegisterUserResponse.model_validate_json(deleted.content).id, user_id)
+    check.equal(EmptyResponse.model_validate_json(missing.content), EmptyResponse())

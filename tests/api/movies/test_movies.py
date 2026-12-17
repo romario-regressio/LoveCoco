@@ -2,6 +2,7 @@ from collections.abc import Callable
 
 import allure
 import pytest
+from pytest_check import check
 
 from clients.api_manager import ApiManager
 from constants.roles import Roles
@@ -20,7 +21,11 @@ from models.movie_models import (
 from utils.data_generator import DataGenerator
 
 
-pytestmark = pytest.mark.api
+pytestmark = [
+    pytest.mark.api,
+    allure.epic("Cinescope API"),
+    allure.feature("Фильмы"),
+]
 
 
 @pytest.mark.smoke
@@ -31,9 +36,9 @@ def test_get_movies(api_manager: ApiManager) -> None:
         assert response.status_code == 200
         page = MoviesPage.model_validate_json(response.content)
 
-    assert page.page == 1
-    assert page.pageSize == 2
-    assert len(page.movies) <= 2
+    check.equal(page.page, 1)
+    check.equal(page.pageSize, 2)
+    check.less_equal(len(page.movies), 2)
 
 
 @pytest.mark.smoke
@@ -43,13 +48,12 @@ def test_get_movie(api_manager: ApiManager, created_movie: MovieResponse) -> Non
 
     assert response.status_code == 200
     movie = MovieDetails.model_validate_json(response.content)
-    assert movie.id == created_movie.id
-    assert movie.name == created_movie.name
+    check.equal(movie.id, created_movie.id)
+    check.equal(movie.name, created_movie.name)
 
 
 @pytest.mark.regression
 @pytest.mark.db
-@allure.feature("Фильмы")
 @allure.title("Создание фильма и проверка записи в PostgreSQL")
 def test_create_movie(
     super_admin: User, fake_movie: CreateMovieRequest, movie_ids: list[int], db_helper: DBHelper
@@ -58,20 +62,21 @@ def test_create_movie(
         response = super_admin.api.movies_api.create_movie(fake_movie, expected_status=201)
         movie = MovieResponse.model_validate_json(response.content)
         movie_ids.append(movie.id)
-        assert movie.name == fake_movie.name
-        assert movie.imageUrl == fake_movie.imageUrl
-        assert movie.price == fake_movie.price
-        assert movie.description == fake_movie.description
-        assert movie.location == fake_movie.location
-        assert movie.published == fake_movie.published
-        assert movie.genreId == fake_movie.genreId
+        check.equal(movie.name, fake_movie.name)
+        check.equal(movie.imageUrl, fake_movie.imageUrl)
+        check.equal(movie.price, fake_movie.price)
+        check.equal(movie.description, fake_movie.description)
+        check.equal(movie.location, fake_movie.location)
+        check.equal(movie.published, fake_movie.published)
+        check.equal(movie.genreId, fake_movie.genreId)
 
     with allure.step("Сверяем сохранённые поля фильма в БД"):
         stored = db_helper.get_movie_by_id(movie.id)
         assert stored is not None
-        assert (stored.name, stored.price, stored.genre_id, stored.location) == (
-            movie.name, movie.price, movie.genreId, movie.location
-        )
+        check.equal(stored.name, movie.name)
+        check.equal(stored.price, movie.price)
+        check.equal(stored.genre_id, movie.genreId)
+        check.equal(stored.location, movie.location)
 
 
 @pytest.mark.regression
@@ -84,12 +89,12 @@ def test_create_movie_common_user(
     if denied.status_code == 201:
         movie_ids.append(MovieResponse.model_validate_json(denied.content).id)
     assert denied.status_code == 403
-    assert ErrorResponse.model_validate_json(denied.content).statusCode == 403
+    check.equal(ErrorResponse.model_validate_json(denied.content).statusCode, 403)
 
     created = super_admin.api.movies_api.create_movie(fake_movie, expected_status=201)
     movie = MovieResponse.model_validate_json(created.content)
     movie_ids.append(movie.id)
-    assert movie.name == fake_movie.name
+    check.equal(movie.name, fake_movie.name)
 
 
 @pytest.mark.regression
@@ -102,11 +107,11 @@ def test_update_movie(
 
     updated = super_admin.api.movies_api.update_movie(movie_id, UpdateMovieRequest(name=new_name))
     assert updated.status_code == 200
-    assert MovieResponse.model_validate_json(updated.content).name == new_name
+    check.equal(MovieResponse.model_validate_json(updated.content).name, new_name)
 
     response = api_manager.movies_api.get_movie(movie_id)
     assert response.status_code == 200
-    assert MovieDetails.model_validate_json(response.content).name == new_name
+    check.equal(MovieDetails.model_validate_json(response.content).name, new_name)
 
 
 @pytest.mark.regression
@@ -139,13 +144,13 @@ def test_delete_movie(
     with allure.step("Проверяем состояние фильма после запроса"):
         movie = api_manager.movies_api.get_movie(movie_id)
         if expected_status == 200:
-            assert MovieDetails.model_validate_json(deleted.content).id == movie_id
+            check.equal(MovieDetails.model_validate_json(deleted.content).id, movie_id)
             assert movie.status_code == 404
-            assert ErrorResponse.model_validate_json(movie.content).message == "Фильм не найден"
+            check.equal(ErrorResponse.model_validate_json(movie.content).message, "Фильм не найден")
         else:
-            assert ErrorResponse.model_validate_json(deleted.content).statusCode == 403
+            check.equal(ErrorResponse.model_validate_json(deleted.content).statusCode, 403)
             assert movie.status_code == 200
-            assert MovieDetails.model_validate_json(movie.content).id == movie_id
+            check.equal(MovieDetails.model_validate_json(movie.content).id, movie_id)
 
 
 @pytest.mark.regression
@@ -190,9 +195,9 @@ def test_get_movies_by_filter(
         assert response.status_code == 200
         page = MoviesPage.model_validate_json(response.content)
         returned_ids = {movie.id for movie in page.movies}
-        assert matching.id in returned_ids
-        assert other.id not in returned_ids
-        assert all(matches_filter(movie) for movie in page.movies)
+        check.is_in(matching.id, returned_ids)
+        check.is_not_in(other.id, returned_ids)
+        check.is_true(all(matches_filter(movie) for movie in page.movies))
 
 
 @pytest.mark.regression
@@ -213,7 +218,7 @@ def test_create_movie_without_name(
         movie_ids.append(MovieResponse.model_validate_json(response.content).id)
 
     assert response.status_code == 400
-    assert "name should not be empty" in ErrorResponse.model_validate_json(response.content).message
+    check.is_in("name should not be empty", ErrorResponse.model_validate_json(response.content).message)
 
 
 @pytest.mark.regression
@@ -224,9 +229,8 @@ def test_create_duplicate_movie(
     response = super_admin.api.movies_api.create_movie(fake_movie)
 
     assert response.status_code == 409
-    assert ErrorResponse.model_validate_json(response.content).message == (
-        "Фильм с таким названием уже существует"
-    )
+    error = ErrorResponse.model_validate_json(response.content)
+    check.equal(error.message, "Фильм с таким названием уже существует")
 
 
 @pytest.mark.regression
@@ -235,16 +239,17 @@ def test_get_missing_movie(api_manager: ApiManager) -> None:
     response = api_manager.movies_api.get_movie(999999999)
 
     assert response.status_code == 404
-    assert ErrorResponse.model_validate_json(response.content).message == "Фильм не найден"
+    check.equal(ErrorResponse.model_validate_json(response.content).message, "Фильм не найден")
 
 
 @pytest.mark.regression
 @allure.title("Обновление отсутствующего фильма")
-def test_update_missing_movie(super_admin: User, fake_movie: CreateMovieRequest) -> None:
-    response = super_admin.api.movies_api.update_movie(999999999, fake_movie)
+def test_update_missing_movie(super_admin: User) -> None:
+    data = UpdateMovieRequest(name=DataGenerator.generate_random_movie_name())
+    response = super_admin.api.movies_api.update_movie(999999999, data)
 
     assert response.status_code == 404
-    assert ErrorResponse.model_validate_json(response.content).message == "Фильм не найден"
+    check.equal(ErrorResponse.model_validate_json(response.content).message, "Фильм не найден")
 
 
 @pytest.mark.regression
@@ -253,4 +258,4 @@ def test_delete_missing_movie(super_admin: User) -> None:
     response = super_admin.api.movies_api.delete_movie(999999999)
 
     assert response.status_code == 404
-    assert ErrorResponse.model_validate_json(response.content).message == "Фильм не найден"
+    check.equal(ErrorResponse.model_validate_json(response.content).message, "Фильм не найден")

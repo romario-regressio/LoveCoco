@@ -4,10 +4,8 @@ from typing import Optional
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
 from constants.roles import Roles
+from constants.validation import EMAIL_PATTERN
 from models.common_models import PageResponse
-
-
-EMAIL_PATTERN = r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$"
 
 
 class TestUser(BaseModel):
@@ -47,7 +45,6 @@ class UserResponse(BaseModel):
 
 class RegisterUserResponse(UserResponse):
     """Данные пользователя с идентификатором."""
-
     id: str
 
 

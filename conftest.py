@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session as DBSession
 from clients.api_manager import ApiManager
 from constants.roles import Roles
 from data.auth.register_data import get_register_payload
-from models.base_models import RegisterUserResponse, TestUser, UserUpdate
+from models.base_models import LoginRequest, RegisterUserResponse, TestUser, UserUpdate
 from models.genre_models import GenreRequest, GenreResponse
 from models.movie_models import CreateMovieRequest, MovieResponse
 from utils.data_generator import DataGenerator
@@ -52,7 +52,9 @@ def api_manager() -> Iterator[ApiManager]:
 def admin_api() -> Iterator[ApiManager]:
     with Session() as session:
         api = ApiManager(session)
-        api.auth_api.authenticate((SuperAdminCreds.USERNAME, SuperAdminCreds.PASSWORD))
+        api.auth_api.authenticate(
+            LoginRequest(email=SuperAdminCreds.USERNAME, password=SuperAdminCreds.PASSWORD)
+        )
         yield api
 
 
@@ -81,7 +83,7 @@ def authenticated_user(
     test_user: TestUser,
 ) -> RegisterUserResponse:
     api_manager.auth_api.authenticate(
-        (test_user.email, test_user.password)
+        LoginRequest(email=test_user.email, password=test_user.password)
     )
     return registered_user
 

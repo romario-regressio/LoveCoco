@@ -116,7 +116,8 @@ def assert_current_utc_minute(current_date_time: str, started_at: datetime) -> N
     assert earliest <= actual <= latest
 
 
-@allure.feature("Учебные HTTP-заглушки")
+@allure.epic("Учебные примеры")
+@allure.feature("HTTP-заглушки")
 class TestTodayIsHolidayServiceAPI:
     @pytest.mark.skipif(
         os.getenv("RUN_LIVE_WORLDCLOCK") != "1", reason="Требуется внешний WorldClockAPI"

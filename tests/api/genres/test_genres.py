@@ -1,5 +1,6 @@
 import allure
 import pytest
+from pytest_check import check
 
 from clients.api_manager import ApiManager
 from db_requester.db_helpers import DBHelper
@@ -7,7 +8,11 @@ from models.common_models import ErrorResponse
 from models.genre_models import GenreRequest, GenreResponse, GenresResponse
 
 
-pytestmark = pytest.mark.api
+pytestmark = [
+    pytest.mark.api,
+    allure.epic("Cinescope API"),
+    allure.feature("Жанры"),
+]
 
 
 @pytest.mark.smoke
@@ -17,7 +22,7 @@ def test_get_genres(api_manager: ApiManager, created_genre: GenreResponse) -> No
 
     assert response.status_code == 200
     genres = GenresResponse.model_validate_json(response.content)
-    assert created_genre in genres.root
+    check.is_in(created_genre, genres.root)
 
 
 @pytest.mark.smoke
@@ -26,7 +31,7 @@ def test_get_genre(api_manager: ApiManager, created_genre: GenreResponse) -> Non
     response = api_manager.genres_api.get_genre(created_genre.id)
 
     assert response.status_code == 200
-    assert GenreResponse.model_validate_json(response.content) == created_genre
+    check.equal(GenreResponse.model_validate_json(response.content), created_genre)
 
 
 @pytest.mark.regression
@@ -45,12 +50,13 @@ def test_create_genre(
         response = admin_api.genres_api.create_genre(request, expected_status=201)
         genre = GenreResponse.model_validate_json(response.content)
         genre_ids.append(genre.id)
-        assert genre.name == request.name
+        check.equal(genre.name, request.name)
 
     with allure.step("Сверяем ID и название жанра в БД"):
         stored = db_helper.get_genre_by_id(genre.id)
         assert stored is not None
-        assert (stored.id, stored.name) == (genre.id, genre.name)
+        check.equal(stored.id, genre.id)
+        check.equal(stored.name, genre.name)
 
 
 @pytest.mark.regression
@@ -64,5 +70,5 @@ def test_delete_genre(
     missing = api_manager.genres_api.get_genre(genre_id)
 
     assert missing.status_code == 404
-    assert GenreResponse.model_validate_json(deleted.content).id == genre_id
-    assert ErrorResponse.model_validate_json(missing.content).message == "Жанр не найден"
+    check.equal(GenreResponse.model_validate_json(deleted.content).id, genre_id)
+    check.equal(ErrorResponse.model_validate_json(missing.content).message, "Жанр не найден")

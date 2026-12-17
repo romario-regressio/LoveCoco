@@ -3,6 +3,7 @@ from uuid import uuid4
 
 import allure
 import pytest
+from pytest_check import check
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
@@ -20,6 +21,8 @@ pytestmark = pytest.mark.regression
 
 
 @pytest.mark.db
+@allure.epic("Cinescope API")
+@allure.feature("Пользователи")
 @allure.title("Чтение тестового пользователя из БД")
 def test_db_requests(db_helper: DBHelper, created_test_user: UserDBModel) -> None:
     user_id = created_test_user.id
@@ -28,12 +31,14 @@ def test_db_requests(db_helper: DBHelper, created_test_user: UserDBModel) -> Non
 
     user = db_helper.get_user_by_id(user_id)
     assert user is not None
-    assert user.email == email
-    assert db_helper.user_exists_by_email(email)
+    check.equal(user.email, email)
+    check.is_true(db_helper.user_exists_by_email(email))
 
 
 @pytest.mark.db
 @pytest.mark.api
+@allure.epic("Cinescope API")
+@allure.feature("Фильмы")
 @allure.title("Жизненный цикл фильма в PostgreSQL")
 def test_create_and_delete_movie_db(
     super_admin: User, db_helper: DBHelper, fake_movie: CreateMovieRequest, movie_ids: list[int]
@@ -46,17 +51,19 @@ def test_create_and_delete_movie_db(
 
     movie = db_helper.get_movie_by_id(movie_id)
     assert movie is not None
-    assert movie.name == fake_movie.name
+    check.equal(movie.name, fake_movie.name)
 
     deleted = super_admin.api.movies_api.delete_movie(movie_id, expected_status=200)
     movie_ids.remove(movie_id)
-    assert MovieDetails.model_validate_json(deleted.content).id == movie_id
+    check.equal(MovieDetails.model_validate_json(deleted.content).id, movie_id)
 
-    assert db_helper.get_movie_by_id(movie_id) is None
+    check.is_none(db_helper.get_movie_by_id(movie_id))
 
 
 @pytest.mark.db
 @pytest.mark.api
+@allure.epic("Cinescope API")
+@allure.feature("Фильмы")
 @allure.title("Удаление через API фильма, созданного напрямую в БД")
 def test_delete_movie(
     super_admin: User, db_session: Session, db_helper: DBHelper, fake_movie: CreateMovieRequest
@@ -84,12 +91,12 @@ def test_delete_movie(
         assert db_helper.get_movie_by_id(movie_id) is not None
 
         deleted = super_admin.api.movies_api.delete_movie(movie_id, expected_status=200)
-        assert MovieDetails.model_validate_json(deleted.content).id == movie_id
+        check.equal(MovieDetails.model_validate_json(deleted.content).id, movie_id)
 
         missing = super_admin.api.movies_api.get_movie(movie_id)
         assert missing.status_code == 404
-        assert ErrorResponse.model_validate_json(missing.content).message == "Фильм не найден"
-        assert db_helper.get_movie_by_id(movie_id) is None
+        check.equal(ErrorResponse.model_validate_json(missing.content).message, "Фильм не найден")
+        check.is_none(db_helper.get_movie_by_id(movie_id))
     finally:
         db_session.rollback()
         db_session.execute(delete(MovieDBModel).where(MovieDBModel.id == movie_id))
@@ -129,7 +136,8 @@ def test_accounts_transaction_template(db_session: Session, amount: int) -> None
         with allure.step("Повторно читаем балансы из БД и сравниваем с исходными"):
             db_session.refresh(stan, attribute_names=["balance"])
             db_session.refresh(bob, attribute_names=["balance"])
-            assert (stan.balance, bob.balance) == (100, 500)
+            check.equal(stan.balance, 100, "Баланс Стэна изменился")
+            check.equal(bob.balance, 500, "Баланс Боба изменился")
     finally:
         with allure.step("Удаляем тестовые счета из БД"):
             db_session.rollback()
@@ -141,6 +149,8 @@ def test_accounts_transaction_template(db_session: Session, amount: int) -> None
             db_session.commit()
 
 
+@allure.epic("Учебные примеры")
+@allure.feature("Повторные запуски")
 @allure.title("Повторный запуск теста после первого падения")
 @pytest.mark.flaky(reruns=3)
 def test_with_retries(request: pytest.FixtureRequest) -> None:

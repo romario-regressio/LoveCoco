@@ -1,3 +1,4 @@
+import allure
 from requests import Session
 
 from clients.auth_api import AuthApi
@@ -17,5 +18,6 @@ class ApiManager:
         self.genres_api = GenresApi(session, API_BASE_URL)
         self.payment_api = PaymentApi(session)
 
+    @allure.step("Закрыть HTTP-сессию")
     def close_session(self) -> None:
         self.session.close()

@@ -3,10 +3,10 @@ import logging
 import os
 from collections.abc import Mapping
 
+import allure
 import requests
 from pydantic import BaseModel
 
-QueryParams = Mapping[str, str | int | float | list[str]]
 SENSITIVE_FIELDS = frozenset((
     "authorization", "cookie", "set-cookie", "password", "passwordrepeat",
     "accesstoken", "refreshtoken", "token", "cardnumber", "cardholder",
@@ -50,81 +50,84 @@ class CustomRequester:
         method: str,
         endpoint: str,
         data: Mapping[str, object] | BaseModel | None = None,
-        params: QueryParams | BaseModel | None = None,
+        params: Mapping[str, object] | BaseModel | None = None,
         expected_status: int | None = None,
         need_logging: bool = True,
         *,
         headers: Mapping[str, str] | None = None,
     ) -> requests.Response:
-        url = f"{self.base_url}{endpoint}"
-        if isinstance(data, BaseModel):
-            data = data.model_dump(mode="json", exclude_unset=True, by_alias=True)
-        if isinstance(params, BaseModel):
-            params = params.model_dump(
-                mode="json", exclude_unset=True, exclude_none=True, by_alias=True
+        with allure.step("Отправить HTTP-запрос"):
+            url = f"{self.base_url}{endpoint}"
+            if isinstance(data, BaseModel):
+                data = data.model_dump(mode="json", exclude_unset=True, by_alias=True)
+            if isinstance(params, BaseModel):
+                params = params.model_dump(
+                    mode="json", exclude_unset=True, exclude_none=True, by_alias=True
+                )
+
+            response = self.session.request(
+                method, url, json=data, params=params, headers=headers, timeout=15
             )
 
-        response = self.session.request(
-            method, url, json=data, params=params, headers=headers, timeout=15
-        )
+            if need_logging:
+                self.log_request_and_response(response)
 
-        if need_logging:
-            self.log_request_and_response(response)
+            if expected_status is not None:
+                assert response.status_code == expected_status, (
+                    f"Expected status {expected_status}, got {response.status_code}"
+                )
 
-        if expected_status is not None:
-            assert response.status_code == expected_status, (
-                f"Expected status {expected_status}, got {response.status_code}"
-            )
-
-        return response
+            return response
 
     def update_session_headers(self, headers: Mapping[str, str]) -> None:
-        self.session.headers.update(headers)
+        with allure.step("Обновить заголовки сессии"):
+            self.session.headers.update(headers)
 
     def log_request_and_response(self, response: requests.Response) -> None:
-        try:
-            request = response.request
-            GREEN = '\033[32m'
-            RED = '\033[31m'
-            RESET = '\033[0m'
+        with allure.step("Записать HTTP-запрос и ответ в лог"):
+            try:
+                request = response.request
+                GREEN = '\033[32m'
+                RED = '\033[31m'
+                RESET = '\033[0m'
 
-            full_test_name = f"pytest {os.environ.get('PYTEST_CURRENT_TEST', '').replace(' (call)', '')}"
-            headers = " \\\n".join(
-                f"-H '{header}: {'[REDACTED]' if header.lower() in SENSITIVE_FIELDS else value}'"
-                for header, value in request.headers.items()
-            )
-
-            body = ""
-            if hasattr(request, 'body') and request.body is not None:
-                if isinstance(request.body, bytes):
-                    body = request.body.decode('utf-8')
-                elif isinstance(request.body, str):
-                    body = request.body
-                body = f"-d '{log_json(body)}' \n" if body and body != '{}' else ''
-
-            self.logger.info(f"\n{'=' * 40} REQUEST {'=' * 40}")
-            self.logger.info(
-                f"{GREEN}{full_test_name}{RESET}\n"
-                f"curl -X {request.method} '{request.url}' \\\n"
-                f"{headers} \\\n"
-                f"{body}"
-            )
-
-            response_status = response.status_code
-            is_success = response.ok
-            response_data = log_json(response.text, indent=4) if response.text else ""
-
-            self.logger.info(f"\n{'=' * 40} RESPONSE {'=' * 40}")
-            if not is_success:
-                self.logger.info(
-                    f"\tSTATUS_CODE: {RED}{response_status}{RESET}\n"
-                    f"\tDATA: {RED}{response_data}{RESET}"
+                full_test_name = f"pytest {os.environ.get('PYTEST_CURRENT_TEST', '').replace(' (call)', '')}"
+                headers = " \\\n".join(
+                    f"-H '{header}: {'[REDACTED]' if header.lower() in SENSITIVE_FIELDS else value}'"
+                    for header, value in request.headers.items()
                 )
-            else:
+
+                body = ""
+                if hasattr(request, 'body') and request.body is not None:
+                    if isinstance(request.body, bytes):
+                        body = request.body.decode('utf-8')
+                    elif isinstance(request.body, str):
+                        body = request.body
+                    body = f"-d '{log_json(body)}' \n" if body and body != '{}' else ''
+
+                self.logger.info(f"\n{'=' * 40} REQUEST {'=' * 40}")
                 self.logger.info(
-                    f"\tSTATUS_CODE: {GREEN}{response_status}{RESET}\n"
-                    f"\tDATA:\n{response_data}"
+                    f"{GREEN}{full_test_name}{RESET}\n"
+                    f"curl -X {request.method} '{request.url}' \\\n"
+                    f"{headers} \\\n"
+                    f"{body}"
                 )
-            self.logger.info(f"{'=' * 80}\n")
-        except Exception as e:
-            self.logger.error(f"\nLogging failed: {type(e)} - {e}")
+
+                response_status = response.status_code
+                is_success = response.ok
+                response_data = log_json(response.text, indent=4) if response.text else ""
+
+                self.logger.info(f"\n{'=' * 40} RESPONSE {'=' * 40}")
+                if not is_success:
+                    self.logger.info(
+                        f"\tSTATUS_CODE: {RED}{response_status}{RESET}\n"
+                        f"\tDATA: {RED}{response_data}{RESET}"
+                    )
+                else:
+                    self.logger.info(
+                        f"\tSTATUS_CODE: {GREEN}{response_status}{RESET}\n"
+                        f"\tDATA:\n{response_data}"
+                    )
+                self.logger.info(f"{'=' * 80}\n")
+            except Exception as e:
+                self.logger.error(f"\nLogging failed: {type(e)} - {e}")

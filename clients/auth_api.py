@@ -1,5 +1,4 @@
-from collections.abc import Mapping
-
+import allure
 from requests import Response, Session
 
 from config.base_urls import AUTH_BASE_URL
@@ -18,9 +17,10 @@ class AuthApi(CustomRequester):
     def __init__(self, session: Session) -> None:
         super().__init__(session=session, base_url=AUTH_BASE_URL)
 
+    @allure.step("Зарегистрировать пользователя")
     def register_user(
         self,
-        user_data: Mapping[str, str] | TestUser,
+        user_data: TestUser,
         *,
         expected_status: int | None = None,
     ) -> Response:
@@ -28,26 +28,31 @@ class AuthApi(CustomRequester):
             "POST", REGISTER, data=user_data, expected_status=expected_status
         )
 
-    def login_user(self, login_data: LoginRequest | Mapping[str, str]) -> Response:
+    @allure.step("Войти в систему")
+    def login_user(self, login_data: LoginRequest) -> Response:
         return self.send_request("POST", LOGIN, data=login_data, need_logging=False)
 
+    @allure.step("Выйти из системы")
     def logout(self) -> Response:
         return self.send_request("GET", LOGOUT)
 
+    @allure.step("Обновить токены")
     def refresh_tokens(self) -> Response:
         return self.send_request("GET", REFRESH_TOKENS, need_logging=False)
 
     def confirm_email(self, token: str) -> Response:
-        return self.send_request(
-            "GET", CONFIRM_EMAIL, params=ConfirmEmailQuery(token=token), need_logging=False
-        )
+        with allure.step("Подтвердить почту"):
+            return self.send_request(
+                "GET", CONFIRM_EMAIL, params=ConfirmEmailQuery(token=token), need_logging=False
+            )
 
-    def authenticate(self, user_creds: tuple[str, str]) -> None:
-        email, password = user_creds
-        response = self.login_user(LoginRequest(email=email, password=password))
+    @allure.step("Авторизовать сессию")
+    def authenticate(self, user_creds: LoginRequest) -> None:
+        response = self.login_user(user_creds)
         assert response.status_code == 200
         login = LoginResponse.model_validate_json(response.content)
         self.set_access_token(login.accessToken)
 
     def set_access_token(self, token: str) -> None:
-        self.session.headers["Authorization"] = f"Bearer {token}"
+        with allure.step("Установить токен сессии"):
+            self.session.headers["Authorization"] = f"Bearer {token}"

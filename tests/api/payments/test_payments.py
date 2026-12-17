@@ -1,5 +1,6 @@
 import allure
 import pytest
+from pytest_check import check
 
 from clients.api_manager import ApiManager
 from db_requester.db_helpers import DBHelper
@@ -9,7 +10,11 @@ from models.movie_models import MovieResponse
 from models.payment_models import PaymentsPage, PaymentsResponse, PaymentWithoutCard
 
 
-pytestmark = pytest.mark.api
+pytestmark = [
+    pytest.mark.api,
+    allure.epic("Cinescope API"),
+    allure.feature("Платежи"),
+]
 
 
 @pytest.mark.regression
@@ -35,10 +40,9 @@ def test_create_payment_without_card(
     with allure.step("Проверяем отказ API и отсутствие платежа в БД"):
         response = api_manager.payment_api.create_payment(data)
         assert response.status_code == 400
-        assert "Поле card должно быть объектом" in ErrorResponse.model_validate_json(
-            response.content
-        ).message
-        assert db_helper.count_payments(authenticated_user.id, created_movie.id) == 0
+        error = ErrorResponse.model_validate_json(response.content)
+        check.is_in("Поле card должно быть объектом", error.message)
+        check.equal(db_helper.count_payments(authenticated_user.id, created_movie.id), 0)
 
 
 @pytest.mark.smoke
@@ -49,7 +53,7 @@ def test_get_my_payments(
     response = api_manager.payment_api.get_my_payments()
 
     assert response.status_code == 200
-    assert PaymentsResponse.model_validate_json(response.content).root == []
+    check.equal(PaymentsResponse.model_validate_json(response.content).root, [])
 
 
 @pytest.mark.regression
@@ -60,7 +64,7 @@ def test_get_user_payments(
     response = admin_api.payment_api.get_user_payments(registered_user.id)
 
     assert response.status_code == 200
-    assert PaymentsResponse.model_validate_json(response.content).root == []
+    check.equal(PaymentsResponse.model_validate_json(response.content).root, [])
 
 
 @pytest.mark.smoke
@@ -70,6 +74,6 @@ def test_get_all_payments(admin_api: ApiManager) -> None:
 
     assert response.status_code == 200
     page = PaymentsPage.model_validate_json(response.content)
-    assert page.page == 1
-    assert page.pageSize == 1
-    assert len(page.payments) <= 1
+    check.equal(page.page, 1)
+    check.equal(page.pageSize, 1)
+    check.less_equal(len(page.payments), 1)

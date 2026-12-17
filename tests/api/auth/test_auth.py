@@ -16,6 +16,8 @@ from models.common_models import ErrorResponse, MessageResponse
 pytestmark = pytest.mark.api
 
 
+@allure.epic("Cinescope API")
+@allure.feature("Авторизация")
 class TestAuth:
     @pytest.mark.smoke
     @pytest.mark.db
@@ -32,15 +34,17 @@ class TestAuth:
             user = RegisterUserResponse.model_validate_json(response.content)
             user_ids.append(user.id)
 
-            assert user.email == test_user.email
-            assert user.fullName == test_user.fullName
-            assert user.id
-            assert Roles.USER in user.roles
+            check.equal(user.email, test_user.email)
+            check.equal(user.fullName, test_user.fullName)
+            check.is_true(user.id)
+            check.is_in(Roles.USER, user.roles)
 
         with allure.step("Сверяем ID, данные и роль зарегистрированного пользователя в БД"):
             stored = db_helper.get_user_by_email(test_user.email)
             assert stored is not None
-            assert (stored.id, stored.full_name, stored.roles) == (user.id, user.fullName, user.roles)
+            check.equal(stored.id, user.id)
+            check.equal(stored.full_name, user.fullName)
+            check.equal(stored.roles, user.roles)
 
     @pytest.mark.regression
     @allure.title("Тест регистрации пользователя с помощью Mock")
@@ -88,7 +92,8 @@ class TestAuth:
         assert response.status_code == 200
         result = LoginResponse.model_validate_json(response.content)
         assert result.accessToken
-        assert (result.user.email, result.user.id) == (registered_user.email, registered_user.id)
+        check.equal(result.user.email, registered_user.email)
+        check.equal(result.user.id, registered_user.id)
 
     @pytest.mark.regression
     @allure.title("После выхода токен обновления перестаёт работать")
@@ -96,11 +101,14 @@ class TestAuth:
         response = api_manager.auth_api.logout()
 
         assert response.status_code == 200
-        assert MessageResponse.model_validate_json(response.content).message
-        assert "refresh_token" not in api_manager.auth_api.session.cookies
+        check.is_true(MessageResponse.model_validate_json(response.content).message)
+        check.is_false(
+            "refresh_token" in api_manager.auth_api.session.cookies,
+            "После выхода осталась cookie refresh_token",
+        )
         response = api_manager.auth_api.refresh_tokens()
         assert response.status_code == 401
-        assert ErrorResponse.model_validate_json(response.content).statusCode == 401
+        check.equal(ErrorResponse.model_validate_json(response.content).statusCode, 401)
 
     @pytest.mark.regression
     @allure.title("Обновлённый токен даёт доступ к профилю")
@@ -115,7 +123,7 @@ class TestAuth:
         response = api_manager.user_api.get_current_user()
 
         assert response.status_code == 200
-        assert RegisterUserResponse.model_validate_json(response.content).id == authenticated_user.id
+        check.equal(RegisterUserResponse.model_validate_json(response.content).id, authenticated_user.id)
 
     @pytest.mark.regression
     @pytest.mark.parametrize("token", ["invalid-test-token", "00000000-0000-0000-0000-000000000000"])
@@ -124,4 +132,4 @@ class TestAuth:
         response = api_manager.auth_api.confirm_email(token)
 
         assert response.status_code == 400
-        assert ErrorResponse.model_validate_json(response.content).message == "Неверный токен"
+        check.equal(ErrorResponse.model_validate_json(response.content).message, "Неверный токен")
